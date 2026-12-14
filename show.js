@@ -1,0 +1,441 @@
+/* 備料雷達｜期末展演 v3（深色粒子舞台，純 2D，離線可用）
+   一場只按一次：→／空白鍵 下一場，← 上一場，R 重播本場，F 全螢幕，N 講稿，T 計時 */
+(function () {
+'use strict';
+const D = window.SHOW_DATA;
+const $ = s => document.querySelector(s);
+const ui = $('#ui');
+if (!D) { ui.innerHTML = '<div class="err">找不到 data.js，請確認整個「期末展演」資料夾完整。</div>'; return; }
+const R = D.results, TE = D.test, IT = D.items, ST = D.story, TN = TE.actual.length;
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const f1 = n => (Math.round(n * 10) / 10).toFixed(1);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const ease = x => { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hsh = (i, s) => { const v = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return v - Math.floor(v); };
+const K = { bg: '#0C1319', ink: '#F4EFE6', soft: '#C3CDD3', muted: '#8697A2', gold: '#FFA94D', goldD: '#F08A24', blue: '#5BB6E0', red: '#FF5A4A', line: 'rgba(255,255,255,.12)', dimbar: '#4A5A66' };
+const GOLD = [255, 169, 77], BLUE = [91, 182, 224], RED = [255, 90, 74], PALE = [170, 190, 205], WHITE = [244, 239, 230];
+function zOf(p) {
+  const a = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924],
+    b = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857],
+    c = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878],
+    d = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742];
+  const q = p - 0.5; if (Math.abs(q) <= 0.425) { const r = q * q; return q * (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1); }
+  const r = Math.sqrt(-2 * Math.log(p < 0.5 ? p : 1 - p)); const x = (((((c[0] * r + c[1]) * r + c[2]) * r + c[3]) * r + c[4]) * r + c[5]) / ((((d[0] * r + d[1]) * r + d[2]) * r + d[3]) * r + 1); return p < 0.5 ? x : -x;
+}
+
+/* ---------- 畫布（虛擬寬 1600） ---------- */
+const cv = $('#gl'), g = cv.getContext('2d');
+let VH = 900, DPR = 1, SCL = 1, now = 0, st = 0;
+function resize() { DPR = Math.min(window.devicePixelRatio || 1, 2); cv.width = Math.round(window.innerWidth * DPR); cv.height = Math.round(window.innerHeight * DPR); SCL = window.innerWidth / 1600; VH = window.innerHeight / SCL; }
+window.addEventListener('resize', resize); resize();
+const FONT = '"Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif';
+function rr(x, y, w, h, r, fill) { r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2)); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); g.fillStyle = fill; g.fill(); }
+function tx(s, x, y, size, color, align, weight) { g.font = (weight || 500) + ' ' + size + 'px ' + FONT; g.fillStyle = color || K.ink; g.textAlign = align || 'left'; g.textBaseline = 'middle'; g.fillText(s, x, y); }
+function num(s, x, y, size, color, align) { g.font = '800 ' + size + 'px "Segoe UI",Arial,' + FONT; g.fillStyle = color || K.ink; g.textAlign = align || 'left'; g.textBaseline = 'middle'; g.fillText(s, x, y); }
+function glow(color, blur) { g.shadowColor = color; g.shadowBlur = blur * SCL * DPR; }
+function noglow() { g.shadowBlur = 0; }
+function circle(x, y, r, fill) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); }
+
+/* ---------- 粒子系統：2,400 顆，每顆代表約 100 筆交易 ---------- */
+const PN = 2400, P = [];
+for (let i = 0; i < PN; i++) P.push({ x: hsh(i, 1) * 1600, y: hsh(i, 2) * 900, tx: 0, ty: 0, w: 3, h: 3, tw: 3, th: 3, r: 170, g: 190, b: 205, tr: 170, tg: 190, tb: 205, a: 0, ta: 0.2, t0: 0, ph: hsh(i, 3) * 6.28, wob: 4, twob: 4, gl: 1 });
+function tgt(i, x, y, w, h, col, a, delay, wob, gl) { const p = P[i]; p.tx = x; p.ty = y; p.tw = w; p.th = h; p.tr = col[0]; p.tg = col[1]; p.tb = col[2]; p.ta = a; p.t0 = now + (delay || 0); p.twob = wob || 0; p.gl = gl === undefined ? 1 : gl; }
+function updParticles(dt) {
+  const a = 1 - Math.exp(-dt * 3.6), c = 1 - Math.exp(-dt * 5);
+  for (let i = 0; i < PN; i++) { const p = P[i]; if (now < p.t0) continue; p.x += (p.tx - p.x) * a; p.y += (p.ty - p.y) * a; p.w += (p.tw - p.w) * c; p.h += (p.th - p.h) * c; p.r += (p.tr - p.r) * c; p.g += (p.tg - p.g) * c; p.b += (p.tb - p.b) * c; p.a += (p.ta - p.a) * c; p.wob += (p.twob - p.wob) * c; }
+}
+function drawParticles() {
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < PN; i++) {
+    const p = P[i]; if (p.a < 0.012) continue;
+    const x = p.x + Math.sin(now * 0.9 + p.ph) * p.wob, y = p.y + Math.cos(now * 0.7 + p.ph * 1.3) * p.wob;
+    g.fillStyle = 'rgb(' + (p.r | 0) + ',' + (p.g | 0) + ',' + (p.b | 0) + ')';
+    if (p.gl > 0) { g.globalAlpha = p.a * 0.13; g.fillRect(x - p.w * 1.6, y - p.h * 1.6, p.w * 3.2, p.h * 3.2); }
+    g.globalAlpha = p.a; g.fillRect(x - p.w / 2, y - p.h / 2, p.w, p.h);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+}
+function formAmbient(alpha) { for (let i = 0; i < PN; i++) tgt(i, hsh(i, 5) * 1600, hsh(i, 6) * VH, 3, 3, PALE, (alpha === undefined ? 0.16 : alpha) * (0.4 + hsh(i, 7)), hsh(i, 8) * 0.5, 14); }
+const txtCv = document.createElement('canvas');
+function formText(str, cy, px, col) {
+  txtCv.width = 1600; txtCv.height = Math.ceil(px * 1.5); const c = txtCv.getContext('2d'); c.clearRect(0, 0, 1600, txtCv.height);
+  c.font = '900 ' + px + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#fff'; c.fillText(str, 800, txtCv.height / 2);
+  const im = c.getImageData(0, 0, 1600, txtCv.height).data, pts = [], stp = 4;
+  for (let y = 0; y < txtCv.height; y += stp) for (let x = 0; x < 1600; x += stp) if (im[(y * 1600 + x) * 4 + 3] > 120) pts.push([x, y]);
+  if (!pts.length) { formAmbient(); return; }
+  for (let i = 0; i < PN; i++) { const pt = pts[Math.floor(hsh(i, 9) * pts.length)]; tgt(i, pt[0] + (hsh(i, 10) - 0.5) * 3, cy - txtCv.height / 2 + pt[1] + (hsh(i, 11) - 0.5) * 3, 4.2, 4.2, col || GOLD, 0.95, hsh(i, 12) * 0.9, 1.2); }
+}
+const BC = 60, BSP = 11;
+const blockPos = i => [800 - BC * BSP / 2 + (i % BC) * BSP + 5, VH * 0.62 - 20 * BSP + Math.floor(i / BC) * BSP];
+function formBlock() { for (let i = 0; i < PN; i++) { const b = blockPos(i); tgt(i, b[0], b[1], 7.5, 7.5, PALE, 0.62, hsh(i, 13) * 1.1, 0, 0); } }
+const pKind = new Array(PN).fill(0); (function () { let idx = 7; [[12, 1], [13, 2], [200, 3]].forEach(([n, k]) => { for (let j = 0; j < n; j++) { idx = (idx + 97) % PN; while (pKind[idx]) idx = (idx + 1) % PN; pKind[idx] = k; } }); })();
+function formClean() { for (let i = 0; i < PN; i++) if (pKind[i]) { const b = blockPos(i), ang = hsh(i, 14) * 6.28, d = 500 + hsh(i, 15) * 500; tgt(i, b[0] + Math.cos(ang) * d, b[1] + Math.sin(ang) * d * 0.7 + 200, 7.5, 7.5, pKind[i] === 3 ? GOLD : RED, 0, 0.9 + hsh(i, 16) * 1.2, 0); const p = P[i]; p.tr = pKind[i] === 3 ? 255 : 255; p.r = 255; p.g = pKind[i] === 3 ? 169 : 90; p.b = pKind[i] === 3 ? 77 : 74; } }
+/* 日曆 */
+const DN = D.daily.date.length, dayMs = 86400000, tDate = D.daily.date.map(s => Date.parse(s + 'T00:00:00Z'));
+const t0wk = tDate[0] - ((new Date(tDate[0]).getUTCDay() + 6) % 7) * dayMs, tWeek = tDate.map(t => Math.floor((t - t0wk) / (7 * dayMs))), WN = tWeek[DN - 1] + 1;
+const testStart = Date.parse(D.test_start + 'T00:00:00Z'), wOf = ms => Math.floor((ms - t0wk) / (7 * dayMs));
+const HX = 130, HW = 14.6, HH = 46, WDN = ['一', '二', '三', '四', '五', '六', '日'];
+const HY = () => VH * 0.40;
+function heatCol(v) { const c = clamp((v - 100) / 380, 0, 1), e = c * c * 0.6 + c * 0.4; return [lerp(60, 255, e), lerp(44, 186, e), lerp(34, 92, e)]; }
+let calMode = 'heat';
+function formCalendar(mode, delay) {
+  calMode = mode;
+  for (let i = 0; i < PN; i++) {
+    const d = Math.min(DN - 1, Math.floor(i / 4)), main = i % 4 === 0 && Math.floor(i / 4) < DN, w = tWeek[d], dw = D.daily.dow[d], m = D.daily.month[d];
+    let col = heatCol(D.daily.tickets[d]), a = 1;
+    if (mode === 'summer' && !(m === 7 || m === 8)) a = 0.16;
+    if (mode === 'sunday' && dw !== 6) a = 0.16;
+    if (mode === 'wed') { if (dw === 2) col = BLUE; else a = 0.16; }
+    if (mode === 'split') col = tDate[d] >= testStart ? GOLD : [86, 124, 150];
+    tgt(i, HX + w * HW + HW / 2, HY() + dw * HH + HH / 2, HW - 3, HH - 6, col, main ? a : 0, delay ? (w * 0.012 + hsh(i, 17) * 0.4) : 0, 0, 0);
+  }
+}
+function drawCalendarLabels() {
+  const al = ease((st - 1.2) / 0.8); if (al <= 0) return; g.globalAlpha = al;
+  WDN.forEach((d, k) => tx('週' + d, HX - 16, HY() + k * HH + HH / 2, 19, (calMode === 'sunday' && k === 6) ? K.gold : (calMode === 'wed' && k === 2) ? K.blue : K.muted, 'right', 700));
+  if (calMode !== 'split') for (let y = 2021; y <= 2022; y++) for (let m = 1; m <= 12; m += 2) { const ms = Date.UTC(y, m - 1, 1); if (ms < tDate[0] - 20 * dayMs || ms > tDate[DN - 1]) continue; tx((m === 1 ? y + ' 年 ' : '') + m + ' 月', HX + wOf(ms) * HW, HY() + 7 * HH + 22, 18, K.muted, 'left'); }
+  if (calMode === 'summer') [2021, 2022].forEach(y => { const x = HX + wOf(Date.UTC(y, 7, 1)) * HW; glow(K.gold, 18); tx(y + ' 夏天', x, HY() - 44, 26, K.gold, 'center', 800); noglow(); });
+  if (calMode === 'split') { const xs = HX + wOf(testStart) * HW; tx('學習：前 ' + R.split.train[2] + ' 天', HX + (xs - HX) / 2, HY() - 44, 26, '#8FB8D4', 'center', 800); glow(K.gold, 18); tx('考試：最後 ' + R.split.test[2] + ' 天', (xs + HX + WN * HW) / 2, HY() - 44, 26, K.gold, 'center', 800); noglow(); }
+  g.globalAlpha = 1;
+}
+
+/* ---------- 情境：麵包店的一天 ---------- */
+const UNIT = 5;
+function makeDay(s, stock) {
+  const ev = []; let remaining = stock, open = null, close = null;
+  s.hours.forEach((h, k) => { const q = s.sold[k]; if (q > 0) { if (open === null) open = h; close = h + 1; const n = Math.max(1, Math.round(q / UNIT)); for (let j = 0; j < n; j++) { const th = h + (j + 0.5) / n, served = remaining > 0; if (served) remaining = Math.max(0, remaining - q / n); ev.push({ th, served, q: q / n }); } } });
+  const fm = ev.find(e => !e.served);
+  return { ev, open, close, stock, actual: s.actual, soldOutAt: fm ? fm.th : null, lost: Math.max(0, s.actual - stock), left: Math.max(0, stock - s.actual) };
+}
+const hhmm = h => String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.floor((h % 1) * 60)).padStart(2, '0');
+let day = null, dayT0 = 0, dayDur = 8, bk = { loaves: 0, people: [], clock: '', left: 0, sold: 0, miss: 0, stock: 0, flash: -9, was: false, label: '' };
+function still(stock, label) { day = null; bk.loaves = Math.ceil(stock / UNIT); bk.people = []; bk.stock = stock; bk.left = stock; bk.sold = 0; bk.miss = 0; bk.clock = '07:00'; bk.label = label; bk.was = false; }
+function play(d, dur, label) { day = d; dayT0 = now; dayDur = dur; bk.stock = d.stock; bk.label = label; bk.was = false; }
+function updDay() {
+  if (!day) return;
+  const span = day.close - day.open, t = clamp((now - dayT0) / dayDur, 0, 1.1), h = day.open + span * t, walk = span * 1.7 / dayDur;
+  let served = 0, missed = 0, n = 0; bk.people = [];
+  for (const e of day.ev) {
+    const p = (h - e.th) / walk + 0.5; if (p >= 0.5) { if (e.served) served += e.q; else missed += e.q; }
+    n++; if (p < 0 || p > 1) continue;
+    const zj = hsh(n, 20) - 0.5, stop = 800 + zj * 760;
+    bk.people.push({ x: p < 0.5 ? lerp(1700, stop, ease(p / 0.5)) : lerp(stop, -100, Math.pow((p - 0.5) / 0.5, 1.6)), y: VH * 0.74 + hsh(n, 21) * 34, st: p < 0.5 ? 0 : (e.served ? 1 : 2) });
+  }
+  const done = t >= 1, sold = Math.min(served, day.stock, day.actual);
+  bk.left = done ? day.left : Math.max(0, day.stock - sold); bk.sold = done ? Math.min(day.stock, day.actual) : sold; bk.miss = done ? day.lost : Math.min(missed, day.lost);
+  bk.loaves = Math.ceil(bk.left / UNIT); bk.clock = hhmm(Math.min(h, day.close));
+  if (!bk.was && bk.left <= 0 && day.lost > 0) { bk.was = true; bk.flash = now; }
+}
+function drawBakery() {
+  const sy = VH * 0.36, fl = now - bk.flash, shake = fl < 0.5 ? Math.sin(fl * 60) * 7 * (1 - fl / 0.5) : 0;
+  g.save(); g.translate(shake, 0);
+  for (let r = 0; r < 3; r++) rr(350, sy + r * 92 + 68, 900, 5, 2.5, 'rgba(255,255,255,.16)');
+  glow(K.gold, 14);
+  for (let i = 0; i < Math.min(bk.loaves, 96); i++) { const r = Math.floor(i / 32), j = i % 32; rr(372 + j * 27.5, sy + r * 92, 13, 64, 6.5, '#FFB866'); }
+  noglow();
+  if (bk.loaves === 0 && bk.stock > 0 && (day || bk.was)) { g.globalAlpha = 0.5 + Math.sin(now * 5) * 0.25; tx('賣完了', 800, sy + 130, 64, K.red, 'center', 800); g.globalAlpha = 1; }
+  rr(120, VH * 0.74 + 52, 1360, 3, 1.5, 'rgba(255,255,255,.10)');
+  bk.people.forEach(p => { const c = p.st === 0 ? '#9FB1BD' : p.st === 1 ? K.gold : K.red; glow(c, p.st ? 16 : 6); circle(p.x, p.y, 13, c); if (p.st === 1) rr(p.x + 10, p.y - 26, 7, 30, 3.5, '#FFD9A6'); noglow(); });
+  g.restore();
+  num(bk.clock, 110, sy + 60, 96, K.ink, 'left'); tx(bk.label, 112, sy + 136, 22, K.soft, 'left', 700);
+  const by = VH - 108, col = (lab, v, c, x) => { tx(lab, x, by - 34, 20, K.muted, 'left', 700); num(fmt(v), x, by + 12, 54, c, 'left'); };
+  col('備了', bk.stock, K.ink, 380); col('架上還有', bk.left, K.gold, 620); col('賣出', bk.sold, K.blue, 880); col('買不到', bk.miss, K.red, 1100);
+  if (fl < 0.6) { g.fillStyle = 'rgba(255,60,40,' + (0.28 * (1 - fl / 0.6)).toFixed(3) + ')'; g.fillRect(0, 0, 1600, VH); }
+}
+
+/* ---------- 圖表 ---------- */
+const EV = R.eval_tickets;
+const RACE = [['線性迴歸', EV['線性迴歸'].MAE, '最簡單'], ['隨機森林', EV['Random Forest'].MAE, ''], ['梯度提升', EV['HistGradientBoosting'].MAE, ''], ['Ridge', EV['Ridge'].MAE, ''], ['照上週備（經驗法）', EV['經驗法（上週同日）'].MAE, '']];
+function drawRace() {
+  const y0 = VH * 0.36, rowH = 74, x0 = 470, sc = 20;
+  RACE.forEach(([n, v, note], i) => {
+    const e = ease((st - 0.6 - i * 0.12) / 2.6), win = i === 0, hi = st > 4.2, y = y0 + i * rowH, cur = v * e;
+    tx(n, x0 - 26, y + 22, 27, (hi && !win) ? K.muted : K.ink, 'right', 700);
+    if (win && hi) glow(K.gold, 26); rr(x0, y, cur * sc, 44, 10, win ? K.gold : (i === 4 ? '#6C8696' : K.dimbar)); noglow();
+    num(f1(cur), x0 + cur * sc + 16, y + 23, 30, (hi && !win) ? K.muted : K.ink, 'left');
+    if (win && hi) { g.globalAlpha = ease((st - 4.2) / 0.5); tx('最準', x0 + v * sc + 96, y + 23, 28, K.gold, 'left', 800); g.globalAlpha = 1; }
+  });
+  tx('平均每天差幾張單（越短越好）', x0, y0 - 34, 20, K.muted, 'left', 700);
+}
+const ex = TE.date.indexOf('2022-08-15');
+const BLK = [['平常的量', TE['c_基準'][ex], '#5E707C'], ['8 月旺季', TE['c_月份'][ex], K.gold], ['最近生意好', TE['c_近期銷量'][ex], '#FFC98A'], ['國定假日', TE['c_假日'][ex], K.red], ['天氣等', TE.lr[ex] - TE['c_基準'][ex] - TE['c_月份'][ex] - TE['c_近期銷量'][ex] - TE['c_假日'][ex], K.blue]];
+function drawBlocks() {
+  const base = VH - 150, sc = (base - VH * 0.34) / 500, x0 = 520, w = 230, xa = 880;
+  let y = base, sum = 0;
+  BLK.forEach(([n, v, c], i) => {
+    const t = st - 1 - i * 1.25; if (t < 0) return; const h = Math.max(4, v * sc), e = ease(t / 0.7), drop = (1 - e) * -360;
+    g.globalAlpha = ease(t / 0.3); if (i > 0) glow(c, 16); rr(x0, y - h + drop + 2, w, h - 4, 9, c); noglow();
+    if (h > 34) num((i ? '+' : '') + fmt(v), x0 + w / 2, y - h / 2 + drop, 32, i === 0 || i === 2 ? '#0C1319' : '#0C1319', 'center');
+    if (h > 34) tx(n, x0 - 24, y - h / 2, 26, K.ink, 'right', 700); else tx(n + ' +' + fmt(v), x0 + w + 20, y - h / 2 - 4, 22, K.soft, 'left', 700); g.globalAlpha = 1; y -= h; sum += v * e;
+  });
+  const ah = TE.actual[ex] * sc; g.strokeStyle = 'rgba(244,239,230,.75)'; g.lineWidth = 3; g.setLineDash([10, 8]); g.strokeRect(xa, base - ah, w, ah); g.setLineDash([]);
+  tx('實際來客', xa + w / 2, base - ah / 2 - 26, 24, K.soft, 'center', 700); num(fmt(TE.actual[ex]), xa + w / 2, base - ah / 2 + 22, 56, K.ink, 'center');
+  tx('模型的預測', x0 + w / 2, base + 30, 22, K.muted, 'center', 700);
+  if (st > 1) { glow(K.gold, 20); num(fmt(sum), x0 + w / 2, y - 40, 60, K.gold, 'center'); noglow(); }
+}
+const dIdx = TE.date.indexOf('2022-07-21');
+const ITB = IT.map(o => ({ o, p90: Math.max(0, o.lr[dIdx] + 1.2816 * o.sd) }));
+function drawItems() {
+  const base = VH - 190, unit = 170, ph = st < 2.6 ? 1 : st < 5.2 ? 2 : 3;
+  rr(110, base, 1380, 3, 1.5, K.line);
+  if (ph >= 3) { g.strokeStyle = 'rgba(244,239,230,.6)'; g.lineWidth = 2; g.setLineDash([8, 8]); g.beginPath(); g.moveTo(110, base - unit); g.lineTo(1490, base - unit); g.stroke(); g.setLineDash([]); }
+  ITB.forEach((b, i) => {
+    const gx = 150 + i * 170, a = Math.max(1, b.o.actual[dIdx]), hh = (v, t) => clamp(v / a * unit, 4, 340) * ease(t / 0.8);
+    rr(gx, base - hh(b.o.naive[dIdx], st - 0.4 - i * 0.07), 36, hh(b.o.naive[dIdx], st - 0.4 - i * 0.07), 7, '#6C8696');
+    if (ph >= 2) { glow(K.gold, 14); const h2 = hh(b.p90, st - 2.6 - i * 0.07); rr(gx + 42, base - h2, 36, h2, 7, K.gold); noglow(); }
+    if (ph >= 3) { const h3 = hh(a, st - 5.2 - i * 0.07); rr(gx + 84, base - h3, 36, h3, 7, K.ink); }
+    tx(b.o.zh, gx + 60, base + 32, 22, K.ink, 'center', 700);
+    num(fmt(b.o.naive[dIdx]), gx + 18, base + 66, 19, '#9FB8C8', 'center'); if (ph >= 2) num(fmt(b.p90), gx + 60, base + 66, 19, K.gold, 'center'); if (ph >= 3) num(fmt(a), gx + 102, base + 66, 19, K.ink, 'center');
+  });
+  const ly = VH * 0.30; rr(150, ly - 9, 22, 18, 4, '#6C8696'); tx('照上週備', 180, ly, 21, K.soft, 'left', 700);
+  if (ph >= 2) { rr(310, ly - 9, 22, 18, 4, K.gold); tx('我們的建議', 340, ly, 21, K.gold, 'left', 700); }
+  if (ph >= 3) { rr(490, ly - 9, 22, 18, 4, K.ink); tx('實際賣出', 520, ly, 21, K.ink, 'left', 700); }
+}
+function drawReplay() {
+  const base = VH - 250, sc = 0.72, x = i => 110 + i * 11.75;
+  const mode = st < 1.6 ? 0 : st < 8.2 ? 1 : 2, t1 = mode === 1 ? st - 1.6 : st - 8.2, sweep = mode === 0 ? 0 : clamp(t1 / 4.6, 0, 1) * TN;
+  let shorts = 0;
+  for (let i = 0; i < TN; i++) {
+    const stock = mode === 1 ? TE.naive[i] : TE.lr[i] + 1.2816 * D.sigma, on = mode > 0 && i < sweep, short = on && TE.actual[i] > stock, h = TE.actual[i] * sc * ease((st - i * 0.006) / 0.8);
+    if (short) { shorts++; glow(K.red, 12); } rr(x(i), base - h, 8.6, h, 3, short ? K.red : K.dimbar); noglow();
+    if (on) { g.fillStyle = mode === 1 ? '#9FB8C8' : K.gold; g.fillRect(x(i) - 1.6, base - stock * sc - 2.5, 11.8, 5); }
+  }
+  ['06', '07', '08', '09'].forEach(m => { const i = TE.date.findIndex(d => d.slice(5, 7) === m); if (i >= 0) tx(+m + ' 月', x(i), base + 26, 19, K.muted, 'left'); });
+  if (mode > 0) {
+    const c = mode === 1 ? K.red : K.gold; glow(c, 26); num(String(shorts), 1500, VH * 0.34, 150, c, 'right'); noglow();
+    tx(mode === 1 ? '天不夠賣（照上週備）' : '天不夠賣（照模型備）', 1500, VH * 0.34 + 92, 24, K.soft, 'right', 700);
+    tx(mode === 1 ? '灰白橫線＝照上週備的量' : '金色橫線＝模型建議的量', 110, base + 62, 20, K.muted, 'left', 700);
+    if (mode === 2) { g.globalAlpha = 0.5; num('58', 1260, VH * 0.34, 80, K.red, 'right'); tx('→', 1300, VH * 0.34, 50, K.soft, 'center', 700); g.globalAlpha = 1; }
+  }
+}
+function costCalc(q, m) { let p = 0, nv = 0; IT.forEach(o => { for (let i = 0; i < TN; i++) { const s = Math.max(0, o.lr[i] + zOf(q) * o.sd), a = o.actual[i]; p += o.price * Math.min(s, a) - o.price * (1 - m) * s; nv += o.price * Math.min(o.naive[i], a) - o.price * (1 - m) * o.naive[i]; } }); return [p, nv]; }
+const CQ = [], CP = []; let CNV = 0, CBEST = 0; for (let q = 0.30; q <= 0.981; q += 0.01) { const r = costCalc(q, 0.6); CQ.push(q); CP.push(r[0]); CNV = r[1]; } CP.forEach((v, i) => { if (v > CP[CBEST]) CBEST = i; });
+function drawCost() {
+  const x0 = 200, x1 = 1400, y0 = VH * 0.36, y1 = VH - 190, pmin = Math.min(...CP, CNV) - 400, pmax = Math.max(...CP) + 500;
+  const X = q => x0 + (x1 - x0) * (q - 0.30) / 0.68, Y = v => y1 - (y1 - y0) * (v - pmin) / (pmax - pmin);
+  [0.3, 0.5, 0.7, 0.9].forEach(q => { rr(X(q), y0, 2, y1 - y0, 1, K.line); });
+  tx('備得少（常常賣完）', x0, y1 + 34, 21, K.muted, 'left', 700); tx('備得多（常常剩下）', x1, y1 + 34, 21, K.muted, 'right', 700);
+  g.strokeStyle = '#9FB8C8'; g.lineWidth = 3; g.setLineDash([12, 10]); g.beginPath(); g.moveTo(x0, Y(CNV)); g.lineTo(x1, Y(CNV)); g.stroke(); g.setLineDash([]); tx('照上週備：賺 €' + fmt(CNV), x0 + 12, Y(CNV) + 26, 22, '#9FB8C8', 'left', 700);
+  const prog = clamp((st - 0.8) / 5, 0, 1), upto = Math.floor(prog * (CQ.length - 1));
+  glow(K.gold, 18); g.strokeStyle = K.gold; g.lineWidth = 6; g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i <= upto; i++) { i ? g.lineTo(X(CQ[i]), Y(CP[i])) : g.moveTo(X(CQ[i]), Y(CP[i])); } g.stroke(); noglow();
+  const k = st < 5.8 ? upto : Math.round(lerp(upto, CBEST, ease((st - 5.8) / 1.2)));
+  glow(K.gold, 26); circle(X(CQ[k]), Y(CP[k]), 13, '#FFE2BD'); noglow();
+  num('€' + fmt(CP[k]), X(CQ[k]), Y(CP[k]) - 44, 40, K.gold, 'center');
+  if (st > 7.2) { g.globalAlpha = ease((st - 7.2) / 0.6); tx('最賺的備法', X(CQ[CBEST]), Y(CP[CBEST]) - 92, 26, K.ink, 'center', 800); g.globalAlpha = 1; }
+  tx('118 天、8 種熱賣麵包的毛利', x0, y0 - 30, 21, K.muted, 'left', 700);
+}
+
+/* ---------- 封面：雷達 ---------- */
+const RCX = 1150, RCY = () => VH * 0.5, RR = 350;
+function formRadar() {
+  for (let i = 0; i < PN; i++) {
+    if (i % 3 === 0) { const ring = (Math.floor(i / 3) % 4) + 1, a = hsh(i, 30) * 6.2832, r = RR * ring / 4; tgt(i, RCX + Math.cos(a) * r, RCY() + Math.sin(a) * r, 2.6, 2.6, ring === 4 ? GOLD : PALE, 0.55, hsh(i, 31) * 1.2, 0.6); }
+    else tgt(i, hsh(i, 5) * 1600, hsh(i, 6) * VH, 3, 3, PALE, 0.12 * (0.4 + hsh(i, 7)), hsh(i, 8) * 0.5, 14);
+  }
+}
+const RBL = ITB.map((b, i) => ({ zh: b.o.zh, v: b.p90, a: -2.3 + i * 0.83 + hsh(i, 40) * 0.25, r: RR * (0.34 + hsh(i, 41) * 0.52) }));
+function drawRadar() {
+  const cx = RCX, cy = RCY(), a0 = st * 0.9 - 1.2, show = ease((st - 0.4) / 1.2);
+  g.globalAlpha = show;
+  g.strokeStyle = 'rgba(255,255,255,.10)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(cx - RR, cy); g.lineTo(cx + RR, cy); g.moveTo(cx, cy - RR); g.lineTo(cx, cy + RR); g.stroke();
+  g.globalCompositeOperation = 'lighter';
+  for (let k = 0; k < 60; k++) { g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, RR, a0 - (k + 1) * 0.028, a0 - k * 0.028 + 0.004); g.closePath(); g.fillStyle = 'rgba(255,169,77,' + (0.20 * Math.pow(1 - k / 60, 1.6)).toFixed(3) + ')'; g.fill(); }
+  g.globalCompositeOperation = 'source-over';
+  glow(K.gold, 22); g.strokeStyle = K.gold; g.lineWidth = 3.5; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a0) * RR, cy + Math.sin(a0) * RR); g.stroke(); circle(cx, cy, 7, K.gold); noglow();
+  RBL.forEach(b => {
+    const d = ((a0 - b.a) % 6.2832 + 6.2832) % 6.2832, seen = a0 > b.a, lit = seen ? clamp(1 - d / 5.6, 0.22, 1) : 0, pop = seen && d < 0.5 ? 1 + (0.5 - d) * 1.2 : 1;
+    if (lit <= 0) return; const x = cx + Math.cos(b.a) * b.r, y = cy + Math.sin(b.a) * b.r;
+    g.globalAlpha = show * lit; glow(K.gold, 24); circle(x, y, 8 * pop, '#FFE2BD'); noglow();
+    tx(b.zh, x + 18, y - 9, 20, K.ink, 'left', 700); num(fmt(b.v), x + 18, y + 15, 19, K.gold, 'left');
+  });
+  g.globalAlpha = 1;
+}
+
+/* ---------- 場次（每場進場後自動播放） ---------- */
+function cap(html) { const el = $('#cap'); if (!el) return; el.classList.remove('on'); setTimeout(() => { el.innerHTML = html; el.classList.add('on'); }, 240); }
+const shell = (eb, fn, body) => `<div class="eb">${eb}</div><h1 id="cap"></h1>${body || '<div class="sp"></div>'}${fn ? `<div class="fn">${fn}</div>` : ''}`;
+const cmp = (t, nm, a, av, b, bv, ok, verdict) => `<div class="cmp" data-t="${t}"><div class="nm">${nm}</div><div class="bars"><div class="bar" style="--w:${av / Math.max(av, bv) * 78}%"><span>${a}</span></div><div class="bar s" style="--w:${bv / Math.max(av, bv) * 78}%"><span>${b}</span></div></div><div class="vd ${ok ? 'g' : 'm'}">${verdict}</div></div>`;
+function storyCues(key, d1, d2) {
+  const s = ST[key], dn = makeDay(s, Math.round(s.naive)), dm = makeDay(s, Math.round(s.p90)), short = key === 'short', date = +s.date.slice(5, 7) + '/' + +s.date.slice(8);
+  return [
+    [0, () => { cap(short ? `${date} 國慶日。上週同一天賣 ${fmt(s.naive)} 條長棍，<br>老闆照樣備了 <b class="g">${fmt(s.naive)} 條</b>。` : `${date}。上週同一天賣了 ${fmt(s.naive)} 條，<br>老闆照樣備了 <b class="g">${fmt(s.naive)} 條</b>。`); still(dn.stock, '照上週的量備'); }],
+    [2.6, () => play(dn, d1, '照上週的量備')],
+    [2.6 + d1 + 0.4, () => cap(short ? `<b class="r">${hhmm(dn.soldOutAt)}</b> 就賣完了。後面 <b class="r">${fmt(dn.lost)} 條</b>的生意，沒做到。` : `打烊了，還剩 <b class="r">${fmt(dn.left)} 條</b>賣不掉。`)],
+    [2.6 + d1 + 4.6, () => { cap(`如果照我們的預測，備 <b class="g">${fmt(dm.stock)} 條</b>呢？`); still(dm.stock, '照模型的預測備'); }],
+    [2.6 + d1 + 6.6, () => play(dm, d2, '照模型的預測備')],
+    [2.6 + d1 + 6.6 + d2 + 0.4, () => cap(short ? `幾乎撐到打烊，只差 <b class="g">${fmt(dm.lost)} 條</b>。` : `只剩 <b class="g">${fmt(dm.left)} 條</b>，少了一半以上。`)]
+  ];
+}
+const CL = R.clean_log, simRow = n => R.sim.find(s => s['策略'] === n), NVD = simRow('經驗法：照上週同日')['缺貨天數'], P90D = simRow('線性迴歸 P90')['缺貨天數'];
+const LRm = EV['線性迴歸'], NVm = EV['經驗法（上週同日）'], NW = R.newsvendor, tst = k => R.tests.find(t => t['假設（H1）'].includes(k));
+const bagL = ITB.filter(b => /BAGUETTE|BANETTE/.test(b.o.key)).reduce((s, b) => s + b.p90, 0), bagV = ITB.filter(b => /CROISSANT|CHOCOLAT/.test(b.o.key)).reduce((s, b) => s + b.p90, 0);
+const bagS = ITB.filter(b => /SPECIAL/.test(b.o.key)).reduce((s, b) => s + b.p90, 0), bagM = ITB.filter(b => /SANDWICH/.test(b.o.key)).reduce((s, b) => s + b.p90, 0);
+const nBetter = R.items.filter(r => r['線性迴歸 WAPE(%)'] < r['經驗法 WAPE(%)']).length;
+
+const S = [
+  { tag: '', html: () => `<div class="eb">資料科學實務｜期末報告</div><div class="sp"></div><div style="font-size:8rem;font-weight:800;line-height:1.05;letter-spacing:-.02em" data-t="0.2">備料雷達</div><div class="line" data-t="1" style="max-width:34rem;margin-top:1rem">預測明天每種麵包賣幾個，<br><span class="g">備料準了，耗材自然就準。</span></div><div class="sp"></div><div class="fn" data-t="1.8" style="font-size:1.2rem">組長 <b>柯智薰 D1309307</b><br>組員 <b>魏士斌 D1349715</b>・<b>洪佳欣 D1349919</b>・<b>黃彥程 D1349358</b></div>`,
+    form: formRadar, draw: drawRadar,
+    say: '大家好，我是柯智薰，代表我們這組報告「備料雷達」。我們想解決一件事：幫麵包店預測明天每種麵包會賣幾個。' },
+  { tag: '情境', html: () => shell('一個真實的日子｜備太少'), form: () => formAmbient(0.10), cues: storyCues('short', 8, 8), upd: updDay, draw: drawBakery,
+    say: '先看一個真實的日子。法國國慶那天，老闆照上週的量備了 219 條長棍，結果十點多就賣完，後面兩百多條的生意都沒做到。如果照我們的預測備 451 條，幾乎可以撐到打烊。' },
+  { tag: '情境', html: () => shell('另一個真實的日子｜備太多'), form: () => formAmbient(0.10), cues: storyCues('over', 6, 6), upd: updDay, draw: drawBakery,
+    say: '反過來也會出事。這天老闆照上週備了 455 條，結果只賣 196 條，剩下兩百多條。照我們的預測備，剩下的少一半以上。' },
+  { tag: '目標', html: () => `<div class="eb">所以我們想做的事</div><div class="sp"></div><div class="line m" data-t="0.3">備太少，客人買不到。　備太多，只能丟掉。</div><div class="big" data-t="1.6">預測明天<span class="g">每種麵包</span>賣幾個</div><div class="line" data-t="3.2">期中老師的建議：<span class="g">餐點預測準了，耗材自然就準。</span></div><div class="sp"></div>`,
+    form: () => formAmbient(0.22),
+    say: '備太少客人買不到，備太多只能丟掉。所以我們的目標很簡單：預測明天每種麵包賣幾個。期中老師也提醒我們，餐點預測準了，耗材自然就準，所以期末我們專心把餐點預測做好。' },
+  { tag: '資料探索與前處理 20%', html: () => shell('資料從哪裡來', `資料來源：<b>Kaggle French Bakery Daily Sales</b>（2021/01–2022/09，149 種品項）｜外部資料：<b>Open-Meteo 天氣 API</b>、<b>法國國定假日與宵禁期間</b>｜Notebook 會自動下載，結果可重現`, `<div class="sp"></div><div class="row" style="justify-content:space-between;align-items:flex-end"><div class="col" data-t="2.4"><span class="chip">日期・時間</span><span class="chip">單號</span><span class="chip">品名・數量・單價</span></div><div class="col" data-t="4" style="align-items:flex-end"><span class="chip g">＋ 每天的天氣</span><span class="chip g">＋ 國定假日</span></div></div>`),
+    form: formBlock, cues: [[0, () => cap(`一家法國麵包店，<span class="g">234,005 筆</span>真實交易`)], [4, () => cap(`再加上兩樣外部資料：<span class="g">天氣</span>和<span class="g">假日</span>`)]],
+    say: '資料是一家法國麵包店 21 個月的真實交易，總共 23 萬筆，畫面上每一個亮點代表 100 筆。我們另外加了兩樣資料：每天的天氣，還有國定假日。' },
+  { tag: '資料探索與前處理 20%', html: () => shell('資料清理', `刪除完全重複 <b>${fmt(CL['刪除完全重複列'])}</b> 筆、數量 ≤ 0 的退貨 <b>${fmt(CL['刪除數量 ≤ 0（退貨／更正）'])}</b> 筆、切麵包服務 <b>${fmt(CL['刪除 COUPE（切麵包服務，非商品）'])}</b> 筆｜價格字串轉數值｜離群值截尾於 99.9 百分位（${R.qty_capped_rows} 筆）｜星期、月份 One-hot 編碼（drop first）`),
+    form: () => { formBlock(); P.forEach(p => { p.t0 = now; p.x = p.tx; p.y = p.ty; p.a = 0.62; p.w = p.h = 7.5; p.wob = 0; }); },
+    cues: [[0, () => cap('先把重複的、退貨的、不是商品的挑掉')], [1, formClean], [3.4, () => cap(`<span class="r">挑掉 ${fmt(CL['原始筆數'] - CL['清理後筆數'])} 筆</span>，剩下 <span class="g">${fmt(CL['清理後筆數'])} 筆</span>乾淨的資料`)]],
+    say: '第一步是清理。重複的紀錄、退貨，還有「切麵包」這種不是商品的項目，都要挑掉。總共挑掉兩萬兩千筆，剩下 21 萬筆乾淨的資料。' },
+  { tag: '資料探索與前處理 20%', html: () => shell('探索性分析（EDA）', `每一格是一個營業日，共 <b>${R.open_days}</b> 天；亮度＝當天來客數（交易單數）`),
+    form: () => formCalendar('heat', true),
+    cues: [[0, () => cap('把 600 天排成一張日曆：<span class="g">越亮，客人越多</span>')], [4.2, () => { formCalendar('summer'); cap(`每年 7、8 月，客人是平常的 <span class="g">${R.summer_ratio} 倍</span>`); }], [8.2, () => { formCalendar('sunday'); cap('一週裡面，<span class="g">週日</span>最忙'); }], [11.6, () => { formCalendar('wed'); cap(`<span class="b">週三</span>常常沒開：${R.closed_days} 個公休日有 ${R.closed_wed} 天是週三`); }]],
+    draw: drawCalendarLabels,
+    say: '接著我們把 600 個營業日排成一張日曆，越亮代表客人越多。可以看到三件事：每年七八月特別亮，客人是平常的 1.8 倍；一週裡面週日最忙；週三常常公休。' },
+  { tag: '資料探索與前處理 20%', html: () => shell('統計檢定', `方法：兩組比較用 <b>Welch t-test</b>，多組比較用 <b>ANOVA</b>，顯著水準 0.05｜週末 p = ${tst('週末')['p 值']}、月份 F = ${tst('月份')['統計量']}、假日 p = ${tst('國定假日')['p 值']}、雨天 p = ${tst('雨天')['p 值']}`,
+      `<div class="sp"></div>${cmp(0.8, '週末 vs 平日', '週末 261 張', 261, '平日 211 張', 211, 1, '有差')}${cmp(1.8, '假日 vs 一般日', '假日 312 張', 312, '一般 224 張', 224, 1, '有差')}${cmp(2.8, '夏天 vs 其他月', '7–8 月', 1.8, '其他月份', 1, 1, '有差')}${cmp(3.8, '雨天 vs 晴天', '雨天 187 張', 187, '沒下雨 195 張', 195, 0, '沒差')}<div class="sp"></div>`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('這些差別是真的，還是剛好？')], [5.2, () => cap('週末、假日、季節<span class="g">真的有影響</span>；下雨<span class="m">其實沒差</span>')]],
+    say: '但這些差別是真的，還是剛好？我們用統計檢定確認。結果週末、假日、季節都有顯著差異；比較意外的是，下雨其實沒什麼影響。所以我們知道模型該看哪些因素。' },
+  { tag: '模型選擇與訓練 20%', html: () => shell('怎麼訓練、怎麼考試', `依時間切分 80／20（不隨機切，避免資料洩漏）｜特徵 10 個：星期、月份、氣溫、降雨、假日、假日前一天、宵禁、7／14 天前與前一週平均銷量｜調參：<b>GridSearchCV × TimeSeriesSplit(5)</b>`,
+      `<div class="sp"></div><div class="row" data-t="5.4" style="justify-content:center;flex-wrap:wrap"><span class="chip">照上週備</span><span class="chip">線性迴歸</span><span class="chip">Ridge</span><span class="chip">隨機森林</span><span class="chip">梯度提升</span></div>`),
+    form: () => formCalendar('split'), cues: [[0, () => cap(`用前 ${R.split.train[2]} 天<span class="b">學習</span>，拿最後 ${R.split.test[2]} 天<span class="g">考試</span>`)], [5, () => cap('讓 <span class="g">5 種方法</span>來比賽，看誰猜得最準')]], draw: drawCalendarLabels,
+    say: '怎麼知道模型準不準？我們讓模型用前面 469 天學習，再拿它沒看過的最後 118 天來考試，這樣才不會偷看答案。然後讓五種方法比賽，從最簡單的「照上週備」，到比較複雜的隨機森林、梯度提升。' },
+  { tag: '評估與調參 10%', html: () => shell('比賽結果（考試期 118 天）', `每日來客 <b>MAPE ${f1(NVm['MAPE(%)'])}% → ${f1(LRm['MAPE(%)'])}%</b>、<b>R² ${LRm['R²'].toFixed(2)}</b>｜滾動式評估（每週重新訓練）後排名不變，線性迴歸 MAE ${f1(R.rolling.find(r => r['模型'] === '線性迴歸')['滾動式 MAE'])}｜訓練期最高 ${fmt(R.train_max)} 張／天，測試期 ${fmt(R.test_max)} 張`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('誰猜得最準？')], [4.4, () => cap(`最準的是<span class="g">最簡單的線性迴歸</span>：每天只差 ${fmt(LRm.MAE)} 張單`)], [9, () => cap('為什麼？今年夏天比去年<span class="g">更旺</span>，<br>複雜的模型沒看過，就猜不到那麼高')]], draw: drawRace,
+    say: '結果出乎意料，最準的是最簡單的線性迴歸，平均每天只差 28 張單，照上週備是 43 張。為什麼複雜的模型反而輸？因為今年夏天比去年更旺，複雜的模型沒看過這麼高的數字，就猜不上去。我們每週重新訓練再比一次，結果還是一樣。' },
+  { tag: '創新性與主題設計 30%', html: () => shell('創新一｜模型會說為什麼', `線性迴歸的預測＝各因子貢獻相加；例：2022/08/15（週一，聖母升天節）`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('8/15 是假日。模型猜會來幾位客人？')], [7.6, () => cap(`模型猜 <span class="g">${fmt(TE.lr[ex])}</span>，實際 <span class="g">${fmt(TE.actual[ex])}</span>。而且它說得出<span class="g">為什麼</span>`)]], draw: drawBlocks,
+    say: '線性迴歸還有一個好處：它說得出為什麼。以 8 月 15 日這個假日為例，平常的量是 165，因為是八月旺季加 143，最近生意好再加 89，國定假日加 57。加起來 459，實際是 447。老闆一看就懂這天為什麼要多備。' },
+  { tag: '創新性與主題設計 30%', html: () => shell('創新二｜預測每一種麵包', `銷量前 8 名品項（佔總銷量 ${R.top_share}%）；示範日 2022/07/21，前一週為國慶假日｜整個測試期 WAPE：傳統長棍 ${f1(R.items[0]['經驗法 WAPE(%)'])}% → ${f1(R.items[0]['線性迴歸 WAPE(%)'])}%；例外為日均僅 12.5 個的穀物長棍`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('7/21：照上週（假日）的量備，<span class="m">每一種都備太多</span>')], [2.6, () => cap('<span class="g">我們的建議量</span>')], [5.2, () => cap('跟<b>實際賣出</b>的量比一比')], [8.4, () => cap(`8 種熱賣麵包，有 <span class="g">${nBetter} 種</span>我們比較準`)]], draw: drawItems,
+    say: '同樣的方法，我們用來預測每一種麵包。灰色是照上週備的量，因為上週是假日，所以每一種都備太多。金色是我們的建議，白色是實際賣出的量，可以看到金色貼近很多。整個考試期下來，八種熱賣麵包有七種我們比較準。' },
+  { tag: '創新性與主題設計 30%', html: () => shell('創新三｜把 118 天重播一次', `建議備貨量＝預測＋1.28σ（P90，σ＝${f1(D.sigma)} 張）；測試期 ${f1(R.coverage['線性迴歸＋常態'].P90)}% 的日子夠用（目標 90%）｜對照：經驗法多備兩成缺 ${simRow('經驗法＋20%')['缺貨天數']} 天，但每天多備 ${f1(simRow('經驗法＋20%')['平均多備(張單)'])} 張（模型 ${f1(simRow('線性迴歸 P90')['平均多備(張單)'])} 張）`),
+    form: () => formAmbient(0.08), cues: [[0, () => cap('考試期的 118 天，每天實際來了多少客人')], [1.6, () => cap('照上週的量備：<span class="r">紅色</span>是不夠賣的日子')], [8.2, () => cap('換成照我們的模型備')], [13.4, () => cap(`不夠賣的日子：<span class="r">${NVD} 天</span> → <span class="g">${P90D} 天</span>`)]], draw: drawReplay,
+    say: `把考試期的 118 天重播一次。照上週的量備，紅色是不夠賣的日子，總共 ${NVD} 天，差不多每兩天就有一天賣完。換成我們的模型，只剩 ${P90D} 天。` },
+  { tag: '創新性與主題設計 30%', html: () => shell('創新四｜到底該備多少最划算', `報童模型：最適備料分位數 q* ＝ 毛利率；毛利率 60% 為假設｜依 P60 備料毛利 €${fmt(NW.profit_qstar)}，經驗法 €${fmt(NW.profit_naive)}｜未計入客人撲空的長期損失`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('備少會賣完，備多會剩下。哪裡最賺？')], [7.4, () => cap(`找到最賺的備法：118 天比照上週備<span class="g">多賺約 €${fmt(Math.round((CP[CBEST] - CNV) / 100) * 100)}</span>`)]], draw: drawCost,
+    say: '那到底該備多少最划算？備少會賣完，備多會剩下，中間有一個最賺的點。我們把每一種備法的利潤算出來，找到最高點，118 天下來比照上週備多賺三千多歐元。這裡的毛利率是我們假設的六成。' },
+  { tag: '創新性與主題設計 30%', html: () => shell('回應期中建議', `換算係數為示意（例如可頌、巧克力麵包 2 個一袋），可依店家調整；耗材的誤差＝餐點的誤差`,
+      `<div class="sp"></div><div class="flow" data-t="1"><div>長棍類　<span class="g">${fmt(bagL)} 條</span></div><div class="ar">→</div><div class="rt">長棍紙袋　<span class="g">${fmt(bagL)} 個</span></div></div><div class="flow" data-t="1.8"><div>可頌＋巧克力麵包　<span class="g">${fmt(bagV)} 個</span></div><div class="ar">→</div><div class="rt">酥皮紙袋　<span class="g">${fmt(bagV / 2)} 個</span></div></div><div class="flow" data-t="2.6"><div>特製麵包　<span class="g">${fmt(bagS)} 個</span></div><div class="ar">→</div><div class="rt">麵包紙袋　<span class="g">${fmt(bagS)} 個</span></div></div><div class="flow" data-t="3.4"><div>三明治套餐　<span class="g">${fmt(bagM)} 份</span></div><div class="ar">→</div><div class="rt">餐盒＋餐巾　<span class="g">${fmt(bagM)} 組</span></div></div><div class="sp"></div>`),
+    form: () => formAmbient(0.10), cues: [[0, () => cap('<span class="g">麵包準了，袋子就準了</span>')]],
+    say: '最後回到老師期中的建議。左邊是模型建議的麵包備料量，右邊的紙袋和餐盒不需要另外預測，直接換算就好。麵包準了，袋子就準了。' },
+  { tag: '問題反思與結論', html: () => `<div class="eb">結論與反思</div><h1 id="cap"></h1><div class="row" style="margin-top:1rem"><div class="card" data-t="0.6"><div class="k">每天猜錯的幅度</div><div class="v"><span class="m">${f1(NVm['MAPE(%)'])}%</span> → <span class="g">${f1(LRm['MAPE(%)'])}%</span></div></div><div class="card" data-t="1.4"><div class="k">不夠賣的日子</div><div class="v"><span class="m">${NVD}</span> → <span class="g">${P90D} 天</span></div></div><div class="card" data-t="2.2"><div class="k">8 種熱賣麵包</div><div class="v"><span class="g">${nBetter} 種</span>更準</div></div></div><div class="row" data-t="4"><div class="card"><div class="k">我們學到的</div><p>資料不多時，簡單的模型反而穩；驗證的方式要對準想預測的季節。</p></div><div class="card"><div class="k">還沒解決的</div><p>只有一家店、只有 21 個月；賣完的日子其實需求更高；毛利率是假設。</p></div></div><div class="sp"></div><div class="fn">前處理：去重、退貨、非商品、離群值、One-hot、EDA、統計檢定｜模型：5 種方法、依時間切分｜評估與調參：GridSearchCV × TimeSeriesSplit、MAE／MAPE／R²、滾動式評估｜創新：外部資料、預測拆解、品項備料、備貨模擬、報童模型、耗材換算</div>`,
+    form: () => formAmbient(0.22), cues: [[0, () => cap('簡單、說得出原因、直接告訴你備多少')]],
+    say: '總結：我們的方法簡單、說得出原因，而且直接告訴老闆要備多少。每天猜錯的幅度從 15.5% 降到 10.2%，不夠賣的日子從 58 天降到 11 天。我們也學到，資料不多的時候簡單的模型反而穩。還沒解決的是：我們只有一家店的資料，而且賣完的日子，真正的需求其實比紀錄更高。' },
+  { tag: '', html: () => `<div class="eb">謝謝聆聽</div><div class="sp"></div><div style="font-size:6.4rem;font-weight:800;line-height:1.15;letter-spacing:-.02em" data-t="0.2">讓備料從<span class="m">憑感覺</span>，<br>變成<span class="g">看數據</span>。</div><div class="sp"></div>`,
+    form: formRadar, draw: drawRadar, say: '我們想做的，就是讓備料從憑感覺，變成看數據。謝謝大家。' }
+];
+
+/* ---------- 引擎 ---------- */
+let si = 0, sT0 = 0, cueI = 0, timed = [], timer0 = null, showTimer = false, last = performance.now(), ff = 0;
+const clock = () => { const t = Math.floor((performance.now() - timer0) / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+const pgText = () => (si + 1) + ' / ' + S.length + (showTimer && timer0 ? '　・　' + clock() : '');
+function go(i) {
+  si = clamp(i, 0, S.length - 1); const s = S[si];
+  ui.innerHTML = s.html(); $('#tag').textContent = s.tag || ''; $('#note').textContent = s.say || '';
+  sT0 = now; st = 0; cueI = 0; day = null; bk.people = []; bk.flash = -9; timed = Array.from(ui.querySelectorAll('[data-t]'));
+  if (s.form) s.form();
+  $('#pg').textContent = pgText(); $('#bar').style.width = ((si + 1) / S.length * 100) + '%';
+  try { history.replaceState(null, '', '#' + (si + 1)); } catch (e) { }
+  emitState();
+}
+window.addEventListener('keydown', e => {
+  const k = e.key;
+  if (k === 'ArrowRight' || k === ' ' || k === 'PageDown' || k === 'Enter') { e.preventDefault(); if (!timer0) timer0 = performance.now(); if (si < S.length - 1) go(si + 1); }
+  else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'Backspace') { e.preventDefault(); if (si > 0) go(si - 1); }
+  else if (k === 'r' || k === 'R') go(si);
+  else if (k === 'Home') go(0); else if (k === 'End') go(S.length - 1);
+  else if (k === 'f' || k === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => { }); }
+  else if (k === 'n' || k === 'N') document.body.classList.toggle('notes');
+  else if (k === 't' || k === 'T') { showTimer = !showTimer; $('#pg').textContent = pgText(); }
+  else if (k === 'h' || k === 'H') $('#help').style.display = $('#help').style.display === 'none' ? '' : 'none';
+});
+window.addEventListener('click', () => { if (REMOTE) return; if (!timer0) timer0 = performance.now(); if (si < S.length - 1) go(si + 1); });
+function tick(dt) {
+  const s = S[si]; st = now - sT0;
+  while (s.cues && cueI < s.cues.length && st >= s.cues[cueI][0]) { s.cues[cueI][1](); cueI++; }
+  timed.forEach(el => { if (!el.classList.contains('on') && st >= +el.dataset.t) el.classList.add('on'); });
+  if (s.upd) s.upd(); updParticles(dt);
+}
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t; now = t / 1000 + ff; tick(dt);
+  g.setTransform(DPR * SCL, 0, 0, DPR * SCL, 0, 0); g.globalAlpha = 1; g.fillStyle = K.bg; g.fillRect(0, 0, 1600, VH + 2);
+  const gr = g.createRadialGradient(800, VH * 0.5, 100, 800, VH * 0.5, 1000); gr.addColorStop(0, 'rgba(40,58,72,.55)'); gr.addColorStop(1, 'rgba(12,19,25,0)'); g.fillStyle = gr; g.fillRect(0, 0, 1600, VH);
+  drawParticles(); if (S[si].draw) S[si].draw();
+  if (showTimer && timer0) $('#pg').textContent = pgText();
+  requestAnimationFrame(frame);
+}
+/* ---------- 手機遙控（線上版才有；離線開啟時自動略過） ---------- */
+const NAMES = ['封面', '情境一：備太少', '情境二：備太多', '我們的目標', '資料從哪裡來', '資料清理', '探索：600 天的日曆', '統計檢定', '怎麼訓練、怎麼考試', '比賽結果', '創新一：模型會說為什麼', '創新二：預測每一種麵包', '創新三：118 天重播', '創新四：怎麼備最划算', '麵包準了，袋子就準了', '結論與反思', '謝謝聆聽'];
+const REMOTE = /remote/.test(location.hash) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 700);
+let room = null;
+function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') mqPub('state', { i: si }, true); }
+function useRoom(fn) { if (window.claude && typeof window.claude.use === 'function') window.claude.use('room').then(r => { if (r) { room = r; fn(r); } }).catch(() => { }); }
+const okIdx = d => d && Number.isInteger(d.i) && d.i >= 0 && d.i < S.length;
+const LOCAL = location.protocol === 'http:';
+/* 公開網址版：筆電與手機透過公開的 MQTT 轉發服務同步「第幾場」，只傳場次編號 */
+const HOSTED = (location.protocol === 'https:' && !/claude/.test(location.hostname)) || /relay=1/.test(location.search);
+const MQ_TOPIC = 'blradar/502c653b50d1', MQ_URLS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+let mq = null;
+function useMqtt(onMsg, onConn) {
+  if (!HOSTED || !window.mqtt) return;
+  let k = 0, ever = false;
+  const start = () => {
+    const c = window.mqtt.connect(MQ_URLS[k % MQ_URLS.length], { clientId: 'r' + Math.random().toString(16).slice(2, 12), connectTimeout: 7000, reconnectPeriod: 2500, keepalive: 30 });
+    mq = c;
+    c.on('connect', () => { ever = true; c.subscribe(MQ_TOPIC + '/#'); onConn(true); });
+    c.on('close', () => { onConn(false); if (!ever) { try { c.end(true); } catch (e) { } k++; setTimeout(start, 400); } });
+    c.on('error', () => { });
+    c.on('message', (t, p) => { try { onMsg(t.slice(MQ_TOPIC.length + 1), JSON.parse(p.toString())); } catch (e) { } });
+  };
+  start();
+}
+const mqPub = (sub, obj, retain) => { if (mq && mq.connected) mq.publish(MQ_TOPIC + '/' + sub, JSON.stringify(obj), { retain: !!retain }); };
+const api = (path, body) => fetch('/api/' + path, body ? { method: 'POST', body: JSON.stringify(body) } : { cache: 'no-store' }).then(r => r.json());
+if (REMOTE) {
+  document.body.classList.add('remote');
+  const rm = document.createElement('div'); rm.id = 'rm';
+  rm.innerHTML = '<div id="rm-top"><span id="rm-pg"></span><span id="rm-conn">連線中…</span><span id="rm-time">0:00</span></div><div id="rm-name"></div><div id="rm-say"></div><div id="rm-nextname"></div><div id="rm-btns"><button id="rm-prev">◀ 上一場</button><button id="rm-re">↻ 重播</button></div><button id="rm-next">下一場 ▶</button>';
+  document.body.appendChild(rm);
+  let ri = 0, lastTap = 0, t0 = null;
+  const setConn = c => { $('#rm-conn').textContent = c ? '已連線' : '連線中斷'; $('#rm-conn').className = c ? 'ok' : ''; };
+  const render = () => { $('#rm-pg').textContent = (ri + 1) + ' / ' + S.length; $('#rm-name').textContent = NAMES[ri] || ''; $('#rm-say').textContent = S[ri].say || ''; $('#rm-say').scrollTop = 0; $('#rm-nextname').textContent = ri < S.length - 1 ? '下一場：' + NAMES[ri + 1] : '最後一場'; $('#rm-next').disabled = ri >= S.length - 1; };
+  const send = replay => { lastTap = Date.now(); if (!t0) t0 = Date.now(); render(); if (room) room.emit('nav', { i: ri, r: replay ? Date.now() : 0 }).catch(() => { }); if (LOCAL) api('nav', { i: ri, r: replay ? 1 : 0 }).then(() => setConn(true)).catch(() => setConn(false)); mqPub('nav', { i: ri, r: replay ? Date.now() : 0 }); if (navigator.vibrate) navigator.vibrate(15); };
+  $('#rm-next').addEventListener('click', () => { if (ri < S.length - 1) { ri++; send(); } });
+  $('#rm-prev').addEventListener('click', () => { if (ri > 0) { ri--; send(); } });
+  $('#rm-re').addEventListener('click', () => send(true));
+  setInterval(() => { if (t0) { const t = Math.floor((Date.now() - t0) / 1000); $('#rm-time').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); } }, 500);
+  render();
+  useRoom(r => {
+    r.on('state', m => { if (okIdx(m.data) && m.data.i !== ri && Date.now() - lastTap > 1500) { ri = m.data.i; render(); } });
+    r.onConnection(c => { $('#rm-conn').textContent = c ? '已連線' : '連線中…'; $('#rm-conn').className = c ? 'ok' : ''; });
+  });
+  useMqtt((sub, d) => { if (sub === 'state' && okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }, setConn);
+  if (HOSTED) $('#rm-conn').textContent = '連線中…';
+  else if (LOCAL && !(window.claude && window.claude.use)) setInterval(() => api('state').then(d => { setConn(true); if (okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }).catch(() => setConn(false)), 1000);
+  else if (!(window.claude && window.claude.use)) $('#rm-conn').textContent = '離線（無法遙控）';
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => { }); } catch (e) { }
+} else {
+  // 網址 #場次 可直接跳到指定場；?ff=秒 供測試快轉（逐格模擬到指定秒數）
+  const hm = location.hash.match(/^#(\d+)/), fm = location.search.match(/ff=([\d.]+)/);
+  now = performance.now() / 1000; go(hm ? +hm[1] - 1 : 0);
+  if (fm) { const T = +fm[1], base = now; for (let x = 0; x < T; x += 1 / 30) { now = base + x; tick(1 / 30); } ff = T; sT0 = base; }
+  requestAnimationFrame(frame);
+  useRoom(r => {
+    r.on('nav', m => { if (okIdx(m.data) && (m.data.i !== si || m.data.r)) { if (!timer0) timer0 = performance.now(); go(m.data.i); } });
+    r.onPeers(ch => { if (ch.joined && ch.joined.length) emitState(); });
+    setInterval(emitState, 4000); emitState();
+  });
+  useMqtt((sub, d) => { if (sub === 'nav' && okIdx(d) && (d.i !== si || d.r)) { if (!timer0) timer0 = performance.now(); go(d.i); } }, c => { if (c) emitState(); });
+  if (LOCAL && !HOSTED && !(window.claude && window.claude.use)) {
+    let seq = -1;
+    setInterval(() => api('cmd').then(d => { if (seq < 0) { seq = d.n; return; } if (d.n !== seq) { seq = d.n; if (okIdx(d) && (d.i !== si || d.r)) { if (!timer0) timer0 = performance.now(); go(d.i); } } }).catch(() => { }), 250);
+    api('info').then(d => { if (d && d.url) { const el = $('#help'); el.textContent = '手機遙控：' + d.url + '　｜　' + el.textContent; } }).catch(() => { });
+    emitState();
+  }
+}
+})();
