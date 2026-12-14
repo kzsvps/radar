@@ -315,6 +315,40 @@ function drawBell() {
   tx('← 實際比預測少', cx - 2.6 * sx, base + 30, 19, K.muted, 'center'); tx('實際比預測多 →', cx + 2.9 * sx, base + 30, 19, K.muted, 'center');
 }
 
+/* ---------- Ridge／隨機森林／梯度提升 的原理（數字為示意） ---------- */
+function drawAlgos() {
+  const top = VH * 0.33, bot = VH - 150, BL = '#6FA8C9';
+  const panel = (x, w, title, sub, t0) => { const e = ease((st - t0) / 0.6); g.globalAlpha = e; rr(x, top, w, bot - top, 18, 'rgba(255,255,255,.035)'); tx(title, x + 28, top + 40, 32, K.gold, 'left', 800); tx(sub, x + 28, top + 78, 20, K.soft, 'left', 500); g.globalAlpha = 1; return e; };
+  /* 1. Ridge：把每個係數往 0 縮 */
+  if (panel(70, 440, 'Ridge', '線性迴歸，再加一個「煞車」', 0.4) > 0.2) {
+    const k = 1 - 0.38 * ease((st - 1.6) / 2.2), rows = [['八月', 300], ['週日', 250], ['假日', 215], ['上週銷量', 170], ['氣溫', 80]];
+    rows.forEach(([n, w], i) => { const y = top + 128 + i * 50; tx(n, 190, y + 14, 20, K.soft, 'right', 600); rr(204, y, w, 28, 6, 'rgba(255,255,255,.10)'); glow(K.gold, 10); rr(204, y, w * k, 28, 6, K.gold); noglow(); });
+    tx('灰：線性迴歸算出的影響', 98, bot - 62, 18, K.muted, 'left'); tx('金：Ridge 把每個影響都縮小一點', 98, bot - 34, 18, K.muted, 'left');
+  }
+  /* 2. 隨機森林：一棵樹問問題，很多棵樹取平均 */
+  if (panel(580, 440, '隨機森林', '很多棵決策樹，各猜各的再平均', 4.6) > 0.2) {
+    const t = st - 5.2, cx = 800, y0 = top + 112, node = (x, y, s, on, w) => { rr(x - (w || 62), y, (w || 62) * 2, 36, 9, on ? K.gold : '#2A3843'); tx(s, x, y + 19, 19, on ? '#0C1319' : K.soft, 'center', 800); };
+    const ln = (x1, y1, x2, y2, on) => { g.strokeStyle = on ? K.gold : 'rgba(255,255,255,.22)'; g.lineWidth = on ? 3 : 1.5; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+    const a = t > 0.6, b = t > 1.3, c = t > 2;
+    ln(cx, y0 + 36, cx - 105, y0 + 64, a); ln(cx, y0 + 36, cx + 105, y0 + 64, false);
+    ln(cx - 105, y0 + 100, cx - 160, y0 + 128, b); ln(cx - 105, y0 + 100, cx - 50, y0 + 128, false); ln(cx + 105, y0 + 100, cx + 50, y0 + 128, false); ln(cx + 105, y0 + 100, cx + 160, y0 + 128, false);
+    node(cx, y0, '是夏天嗎？', t > 0, 72); node(cx - 105, y0 + 64, '是週日嗎？', a, 66); node(cx + 105, y0 + 64, '是週日嗎？', false, 66);
+    [[-160, 410], [-50, 330], [50, 260], [160, 200]].forEach(([dx, v], i) => node(cx + dx, y0 + 128, String(v), i === 0 && b, 44));
+    if (c) { const votes = [410, 385, 398, 372, 405]; tx('其他的樹問不同的問題：', 608, y0 + 204, 18, K.muted, 'left');
+      votes.forEach((v, i) => { const e = ease((t - 2 - i * 0.35) / 0.4); g.globalAlpha = e; rr(612 + i * 78, y0 + 222, 66, 34, 8, i ? '#2A3843' : K.gold); tx(String(v), 645 + i * 78, y0 + 240, 19, i ? K.soft : '#0C1319', 'center', 800); g.globalAlpha = 1; });
+      if (t > 4) { g.globalAlpha = ease((t - 4) / 0.5); tx('平均', 760, bot - 36, 22, K.soft, 'right', 700); glow(K.gold, 16); num('394', 775, bot - 36, 40, K.gold, 'left'); noglow(); tx('張', 860, bot - 34, 20, K.soft, 'left'); g.globalAlpha = 1; } }
+  }
+  /* 3. 梯度提升：一棵接一棵，補上還差的部分 */
+  if (panel(1090, 440, '梯度提升', '一棵接一棵，補上還差的部分', 10.4) > 0.2) {
+    const t = st - 11, x0 = 1130, base = bot - 70, H = bot - top - 220, Y = v => base - H * v / 420, steps = [240, 320, 365, 385, 392];
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.setLineDash([8, 7]); g.beginPath(); g.moveTo(x0, Y(394)); g.lineTo(x0 + 370, Y(394)); g.stroke(); g.setLineDash([]);
+    tx('實際 394', x0, Y(394) - 16, 19, K.ink, 'left', 700);
+    steps.forEach((v, i) => { const e = ease((t - i * 0.8) / 0.6); if (e <= 0) return; const prev = i ? steps[i - 1] : 0, x = x0 + i * 74;
+      rr(x, Y(prev), 56, base - Y(prev), 6, '#3A5567'); glow(K.gold, 10); rr(x, Y(prev + (v - prev) * e), 56, Y(prev) - Y(prev + (v - prev) * e), 6, K.gold); noglow();
+      g.globalAlpha = e; tx(i ? '+' + (v - prev) : String(v), x + 28, Y(v) - 16, 19, K.gold, 'center', 800); tx('第' + (i + 1) + '棵', x + 28, base + 22, 17, K.muted, 'center'); g.globalAlpha = 1; });
+    if (t > 4.6) { g.globalAlpha = ease((t - 4.6) / 0.5); tx('金色＝這一棵補上的量，越補越接近', x0, bot - 14, 18, K.muted, 'left'); g.globalAlpha = 1; }
+  }
+}
 /* ---------- 場次（每場進場後自動播放） ---------- */
 function cap(html) { const el = $('#cap'); if (!el) return; el.classList.remove('on'); setTimeout(() => { el.innerHTML = html; el.classList.add('on'); }, 240); }
 const shell = (eb, fn, body) => `<div class="eb">${eb}</div><h1 id="cap"></h1>${body || '<div class="sp"></div>'}${fn ? `<div class="fn">${fn}</div>` : ''}`;
@@ -454,7 +488,10 @@ addAfter('怎麼訓練、怎麼考試', '五種方法的原理', { tag: '模型�
     <tr data-t="3.8"><td><b>梯度提升</b></td><td>一棵棵修正前面的錯</td><td>表格資料上通常最準</td></tr></table></div><div style="flex:1"></div></div><div class="sp"></div>`),
   form: () => formAmbient(0.08), cues: [[0, () => cap('五種方法，從最簡單到最複雜')], [5.4, () => cap('線性迴歸的原理：找一條線，讓<span class="r">誤差</span>加起來最小')]], draw: drawFit,
   say: '這五種方法我簡單介紹一下，基本上是由簡單到複雜。第一個「照上週備」，其實就是老闆現在的做法，我們拿它來當比較的基準。再來是線性迴歸，它就是把每個因素的影響加起來，那右邊這個動畫就是它的原理：找一條線，讓所有的點到這條線的誤差，加起來最小。然後 Ridge 算是它的改良版。那最後的隨機森林跟梯度提升，是用很多棵決策樹，所以可以抓到比較複雜的組合。那為什麼要選這麼多種？因為我們事先其實不知道哪一種最適合這份資料，所以最公平的做法，就是簡單的跟複雜的都放進來，用同一份考卷來比。' });
-addAfter('五種方法的原理', '調參', { tag: '評估與調參 10%', html: () => shell('訓練與調參', '<b>GridSearchCV</b> 逐一嘗試參數組合，以 <b>TimeSeriesSplit(n_splits=5)</b> 做時序交叉驗證，評分標準為 MAE；只使用訓練集的 469 天',
+addAfter('五種方法的原理', '另外三種方法的原理', { tag: '模型選擇與訓練 20%', html: () => shell('選擇模型｜另外三種方法怎麼猜', '圖中數字為示意，用來說明原理｜<b>Ridge</b>：在線性迴歸的誤差上加入係數大小的懲罰（L2 正則化，強度 alpha）｜<b>Random Forest</b>：每棵樹用隨機抽樣的資料與特徵訓練，預測取平均（Bagging）｜<b>Gradient Boosting</b>：每棵樹學前面所有樹的殘差，乘上學習率後累加'),
+  form: () => formAmbient(0.06), cues: [[0, () => cap('Ridge：幫線性迴歸<span class="g">踩煞車</span>，不讓任何一個因素影響太大')], [4.6, () => cap('隨機森林：很多棵決策樹<span class="g">各猜各的，再取平均</span>')], [10.4, () => cap('梯度提升：一棵接一棵，<span class="g">修正前面還差多少</span>')], [17, () => cap('樹模型的答案，只能是<span class="b">它看過的數字</span>的平均')]], draw: drawAlgos,
+  say: '那另外三種方法，我也簡單講一下它們是怎麼猜的。第一個是 Ridge，它其實就是線性迴歸，只是多加了一個煞車，會把每個因素的影響都稍微縮小一點，這樣就不會因為少數幾天的資料特別極端，就被帶偏。第二個是隨機森林。它的基本單位是決策樹，決策樹就是一直問問題，像是「是不是夏天」、「是不是週日」，一路問下去，最後給一個數字。那隨機森林就是種很多棵這樣的樹，每一棵看到的資料都不太一樣、問的問題也不太一樣，最後把大家的答案平均起來，所以會比單獨一棵樹穩定。第三個是梯度提升，它也是用很多棵樹，可是做法不一樣：第一棵先猜一個大概，第二棵專門去補第一棵還差的部分，第三棵再補前面兩棵還差的，就這樣一棵接一棵，越補越接近。那這兩種樹模型有一個共同的特性，就是它們給的答案，一定是它們看過的數字的平均，這一點等一下會變得很重要。' });
+addAfter('另外三種方法的原理', '調參', { tag: '評估與調參 10%', html: () => shell('訓練與調參', '<b>GridSearchCV</b> 逐一嘗試參數組合，以 <b>TimeSeriesSplit(n_splits=5)</b> 做時序交叉驗證，評分標準為 MAE；只使用訓練集的 469 天',
     `<div class="sp"></div><div class="row"><div style="flex:1.15"></div><div style="flex:1" data-t="4.4"><table><tr><th>模型</th><th>調出來的最佳設定</th><th class="n">驗證誤差</th></tr>
     ${['Ridge', 'Random Forest', 'HistGradientBoosting', '線性迴歸'].map(n => `<tr><td><b>${{ 'Random Forest': '隨機森林', 'HistGradientBoosting': '梯度提升' }[n] || n}</b></td><td style="font-size:1.2rem">${ptxt(cvRow(n).params)}</td><td class="n">${f1(cvRow(n).cv_mae)}</td></tr>`).join('')}</table></div></div><div class="sp"></div>`),
   form: () => formAmbient(0.08), cues: [[0, () => cap('每一組設定，都用「<span class="b">過去學</span>、<span class="g">未來考</span>」測 5 次')], [4.6, () => cap('平均誤差最小的那組設定，就是最佳參數')]], draw: drawFolds,
