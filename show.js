@@ -145,6 +145,15 @@ function drawBakery() {
 }
 
 /* ---------- 圖表 ---------- */
+const AXC = 'rgba(255,255,255,.38)', GRC = 'rgba(255,255,255,.075)';
+function axes(x0, y0, x1, y1, o) {
+  (o.yt || []).forEach(([py, l]) => { rr(x0, py - 0.5, x1 - x0, 1, 0, GRC); rr(x0 - 6, py - 0.75, 6, 1.5, 0, AXC); tx(l, x0 - 12, py, 17, K.muted, 'right'); });
+  (o.xt || []).forEach(([px, l]) => { if (o.vgrid) rr(px - 0.5, y0, 1, y1 - y0, 0, GRC); rr(px - 0.75, y1, 1.5, 6, 0, AXC); tx(l, px, y1 + 21, 17, K.muted, 'center'); });
+  if (!o.noY) rr(x0 - 0.75, y0, 1.5, y1 - y0, 0, AXC); rr(x0, y1 - 0.75, x1 - x0, 1.5, 0, AXC);
+  if (o.xl) tx(o.xl, (x0 + x1) / 2, y1 + (o.xlDy || 50), 18, K.soft, 'center', 700);
+  if (o.yl) { g.save(); g.translate(x0 - (o.ylDx || 64), (y0 + y1) / 2); g.rotate(-Math.PI / 2); tx(o.yl, 0, 0, 18, K.soft, 'center', 700); g.restore(); }
+}
+function legend(x, y, items) { items.forEach(([c, l, kind]) => { if (kind === 'line') rr(x, y - 2, 26, 4, 2, c); else if (kind === 'dash') { rr(x, y - 1.5, 10, 3, 1, c); rr(x + 16, y - 1.5, 10, 3, 1, c); } else rr(x + 4, y - 8, 18, 16, 4, c); tx(l, x + 34, y, 18, K.soft, 'left', 600); g.font = '600 18px ' + FONT; x += 34 + g.measureText(l).width + 30; }); }
 const EV = R.eval_tickets;
 const RACE = [['線性迴歸', EV['線性迴歸'].MAE, '最簡單'], ['隨機森林', EV['Random Forest'].MAE, ''], ['梯度提升', EV['HistGradientBoosting'].MAE, ''], ['Ridge', EV['Ridge'].MAE, ''], ['照上週備（經驗法）', EV['經驗法（上週同日）'].MAE, '']];
 function drawRace() {
@@ -156,12 +165,13 @@ function drawRace() {
     num(f1(cur), x0 + cur * sc + 16, y + 23, 30, (hi && !win) ? K.muted : K.ink, 'left');
     if (win && hi) { g.globalAlpha = ease((st - 4.2) / 0.5); tx('最準', x0 + v * sc + 96, y + 23, 28, K.gold, 'left', 800); g.globalAlpha = 1; }
   });
-  tx('平均每天差幾張單（越短越好）', x0, y0 - 34, 20, K.muted, 'left', 700);
+  const yb = y0 + 5 * rowH - 8; axes(x0, y0 - 16, x0 + 50 * sc, yb, { xt: [0, 10, 20, 30, 40, 50].map(v => [x0 + v * sc, String(v)]), vgrid: true, xl: '平均絕對誤差 MAE（張單／天，越短越好）' });
 }
 const ex = TE.date.indexOf('2022-08-15');
 const BLK = [['平常的量', TE['c_基準'][ex], '#5E707C'], ['8 月旺季', TE['c_月份'][ex], K.gold], ['最近生意好', TE['c_近期銷量'][ex], '#FFC98A'], ['國定假日', TE['c_假日'][ex], K.red], ['天氣等', TE.lr[ex] - TE['c_基準'][ex] - TE['c_月份'][ex] - TE['c_近期銷量'][ex] - TE['c_假日'][ex], K.blue]];
 function drawBlocks() {
   const base = VH - 150, sc = (base - VH * 0.34) / 500, x0 = 520, w = 230, xa = 880;
+  axes(300, base - 520 * sc, xa + w + 40, base, { yt: [0, 100, 200, 300, 400, 500].map(v => [base - v * sc, String(v)]), yl: '每日來客（張單）', ylDx: 58 });
   let y = base, sum = 0;
   BLK.forEach(([n, v, c], i) => {
     const t = st - 1 - i * 1.25; if (t < 0) return; const h = Math.max(4, v * sc), e = ease(t / 0.7), drop = (1 - e) * -360;
@@ -178,7 +188,7 @@ const dIdx = TE.date.indexOf('2022-07-21');
 const ITB = IT.map(o => ({ o, p90: Math.max(0, o.lr[dIdx] + 1.2816 * o.sd) }));
 function drawItems() {
   const base = VH - 190, unit = 170, ph = st < 2.6 ? 1 : st < 5.2 ? 2 : 3;
-  rr(110, base, 1380, 3, 1.5, K.line);
+  axes(110, base - 2.1 * unit, 1490, base, { yt: [[base, '0'], [base - unit, '1 倍'], [base - 2 * unit, '2 倍']], yl: '備料量 ÷ 實際賣出', ylDx: 62 });
   if (ph >= 3) { g.strokeStyle = 'rgba(244,239,230,.6)'; g.lineWidth = 2; g.setLineDash([8, 8]); g.beginPath(); g.moveTo(110, base - unit); g.lineTo(1490, base - unit); g.stroke(); g.setLineDash([]); }
   ITB.forEach((b, i) => {
     const gx = 150 + i * 170, a = Math.max(1, b.o.actual[dIdx]), hh = (v, t) => clamp(v / a * unit, 4, 340) * ease(t / 0.8);
@@ -195,6 +205,7 @@ function drawItems() {
 function drawReplay() {
   const base = VH - 250, sc = 0.72, x = i => 110 + i * 11.75;
   const mode = st < 1.6 ? 0 : st < 8.2 ? 1 : 2, t1 = mode === 1 ? st - 1.6 : st - 8.2, sweep = mode === 0 ? 0 : clamp(t1 / 4.6, 0, 1) * TN;
+  axes(104, base - 520 * sc, 1500, base, { yt: [0, 100, 200, 300, 400, 500].map(v => [base - v * sc, String(v)]), yl: '每日來客（張單）', ylDx: 56 });
   let shorts = 0;
   for (let i = 0; i < TN; i++) {
     const stock = mode === 1 ? TE.naive[i] : TE.lr[i] + 1.2816 * D.sigma, on = mode > 0 && i < sweep, short = on && TE.actual[i] > stock, h = TE.actual[i] * sc * ease((st - i * 0.006) / 0.8);
@@ -205,7 +216,7 @@ function drawReplay() {
   if (mode > 0) {
     const c = mode === 1 ? K.red : K.gold; glow(c, 26); num(String(shorts), 1500, VH * 0.34, 150, c, 'right'); noglow();
     tx(mode === 1 ? '天不夠賣（照上週備）' : '天不夠賣（照模型備）', 1500, VH * 0.34 + 92, 24, K.soft, 'right', 700);
-    tx(mode === 1 ? '灰白橫線＝照上週備的量' : '金色橫線＝模型建議的量', 110, base + 62, 20, K.muted, 'left', 700);
+    legend(110, base + 62, [[K.dimbar, '實際來客'], [K.red, '不夠賣的日子'], [mode === 1 ? '#9FB8C8' : K.gold, mode === 1 ? '照上週備的量' : '模型建議的量（P90）', 'line']]);
     if (mode === 2) { g.globalAlpha = 0.5; num('58', 1260, VH * 0.34, 80, K.red, 'right'); tx('→', 1300, VH * 0.34, 50, K.soft, 'center', 700); g.globalAlpha = 1; }
   }
 }
@@ -214,8 +225,9 @@ const CQ = [], CP = []; let CNV = 0, CBEST = 0; for (let q = 0.30; q <= 0.981; q
 function drawCost() {
   const x0 = 200, x1 = 1400, y0 = VH * 0.36, y1 = VH - 190, pmin = Math.min(...CP, CNV) - 400, pmax = Math.max(...CP) + 500;
   const X = q => x0 + (x1 - x0) * (q - 0.30) / 0.68, Y = v => y1 - (y1 - y0) * (v - pmin) / (pmax - pmin);
-  [0.3, 0.5, 0.7, 0.9].forEach(q => { rr(X(q), y0, 2, y1 - y0, 1, K.line); });
-  tx('備得少（常常賣完）', x0, y1 + 34, 21, K.muted, 'left', 700); tx('備得多（常常剩下）', x1, y1 + 34, 21, K.muted, 'right', 700);
+  const yts = []; for (let v = Math.ceil(pmin / 2000) * 2000; v <= pmax; v += 2000) yts.push([Y(v), '€' + fmt(v)]);
+  axes(x0, y0, x1, y1, { xt: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map(q => [X(q), 'P' + Math.round(q * 100)]), yt: yts, vgrid: true, xl: '備料的服務水準（分位數）', yl: '118 天毛利', ylDx: 92 });
+  tx('← 備得少（常常賣完）', x0, y1 + 50, 18, K.muted, 'left', 600); tx('備得多（常常剩下）→', x1, y1 + 50, 18, K.muted, 'right', 600);
   g.strokeStyle = '#9FB8C8'; g.lineWidth = 3; g.setLineDash([12, 10]); g.beginPath(); g.moveTo(x0, Y(CNV)); g.lineTo(x1, Y(CNV)); g.stroke(); g.setLineDash([]); tx('照上週備：賺 €' + fmt(CNV), x0 + 12, Y(CNV) + 26, 22, '#9FB8C8', 'left', 700);
   const prog = clamp((st - 0.8) / 5, 0, 1), upto = Math.floor(prog * (CQ.length - 1));
   glow(K.gold, 18); g.strokeStyle = K.gold; g.lineWidth = 6; g.lineJoin = 'round'; g.beginPath(); for (let i = 0; i <= upto; i++) { i ? g.lineTo(X(CQ[i]), Y(CP[i])) : g.moveTo(X(CQ[i]), Y(CP[i])); } g.stroke(); noglow();
@@ -223,7 +235,7 @@ function drawCost() {
   glow(K.gold, 26); circle(X(CQ[k]), Y(CP[k]), 13, '#FFE2BD'); noglow();
   num('€' + fmt(CP[k]), X(CQ[k]), Y(CP[k]) - 44, 40, K.gold, 'center');
   if (st > 7.2) { g.globalAlpha = ease((st - 7.2) / 0.6); tx('最賺的備法', X(CQ[CBEST]), Y(CP[CBEST]) - 92, 26, K.ink, 'center', 800); g.globalAlpha = 1; }
-  tx('118 天、8 種熱賣麵包的毛利', x0, y0 - 30, 21, K.muted, 'left', 700);
+  tx('8 種熱賣麵包合計', x0, y0 - 30, 21, K.muted, 'left', 700);
   if (st > 7.6) { g.globalAlpha = ease((st - 7.6) / 0.6); tx('原理（報童模型）：最賺的服務水準 ＝ 毛利 ÷（毛利＋成本）', x1, y0 - 30, 21, K.soft, 'right', 700); g.globalAlpha = 1; }
 }
 
@@ -270,8 +282,7 @@ const FX = TE.naive, FY = TE.actual, FMX = FX.reduce((a, b) => a + b, 0) / TN, F
 const FB = FX.reduce((s, v, i) => s + (v - FMX) * (FY[i] - FMY), 0) / FX.reduce((s, v) => s + (v - FMX) * (v - FMX), 0);
 function drawFit() {
   const x0 = 1010, x1 = 1500, y0 = VH * 0.34, y1 = VH - 180, X = v => x0 + (x1 - x0) * (v - 120) / 400, Y = v => y1 - (y1 - y0) * (v - 120) / 400;
-  rr(x0, y1, x1 - x0, 2, 1, K.line); rr(x0, y0, 2, y1 - y0, 1, K.line);
-  tx('上週同一天的來客', (x0 + x1) / 2, y1 + 26, 18, K.muted, 'center'); tx('今天的來客', x0 + 8, y0 - 16, 18, K.muted, 'left');
+  axes(x0, y0, x1, y1, { xt: [200, 300, 400, 500].map(v => [X(v), String(v)]), yt: [200, 300, 400, 500].map(v => [Y(v), String(v)]), vgrid: true, xl: '上週同一天的來客（張）', yl: '當天實際來客（張）', ylDx: 54 });
   const k = ease((st - 1.4) / 3.2), b = FB * k, a = FMY - b * FMX; let sse = 0;
   g.strokeStyle = 'rgba(255,90,74,.55)'; g.lineWidth = 1.5;
   for (let i = 0; i < TN; i++) { const p = a + b * FX[i]; sse += (FY[i] - p) * (FY[i] - p); if (st > 0.8) { g.beginPath(); g.moveTo(X(FX[i]), Y(FY[i])); g.lineTo(X(FX[i]), Y(p)); g.stroke(); } }
@@ -280,7 +291,7 @@ function drawFit() {
 }
 function drawFolds() {
   const x0 = 110, w = 700, y0 = VH * 0.37, rowH = 62;
-  tx('時間 →', x0 + w, y0 - 26, 18, K.muted, 'right');
+  tx('2021/01', x0, y0 - 24, 17, K.muted, 'left'); tx('訓練期 469 天', x0 + w / 2, y0 - 24, 17, K.muted, 'center'); tx('2022/06', x0 + w, y0 - 24, 17, K.muted, 'right');
   for (let f = 0; f < 5; f++) {
     const t = st - 0.6 - f * 0.7; if (t < 0) break; const e = ease(t / 0.6), tr = w * (f + 1) / 6, va = w / 6, y = y0 + f * rowH;
     rr(x0, y, w, 38, 8, 'rgba(255,255,255,.05)'); rr(x0, y, tr * e, 38, 8, '#567C96');
@@ -295,7 +306,7 @@ const smo = arr => ORD.map((_, k) => { let s = 0, n = 0; for (let j = Math.max(0
 const XA = smo(TE.actual), XL = smo(MP['線性迴歸'] || TE.lr), XR = smo(MP['Random Forest'] || TE.lr), XH = smo(MP['HistGradientBoosting'] || TE.lr);
 function drawExtrap() {
   const x0 = 170, x1 = 1330, y0 = VH * 0.34, y1 = VH - 170, X = k => x0 + (x1 - x0) * k / (TN - 1), Y = v => y1 - (y1 - y0) * (v - 150) / 360;
-  rr(x0, y1, x1 - x0, 2, 1, K.line); tx('考試期的 118 天，從最冷清排到最熱鬧 →', x0, y1 + 28, 19, K.muted, 'left');
+  axes(x0, y0, x1, y1, { yt: [200, 300, 400, 500].map(v => [Y(v), String(v)]), xt: [1, 30, 60, 90, 118].map(k => [X(k - 1), '第 ' + k + ' 天']), xl: '考試期 118 天，依實際來客由少到多排序', yl: '每日來客（張，13 日平滑）', ylDx: 58 });
   g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2; g.setLineDash([10, 8]); g.beginPath(); g.moveTo(x0, Y(R.train_max)); g.lineTo(x1, Y(R.train_max)); g.stroke(); g.setLineDash([]);
   tx('去年看過的最高紀錄：' + fmt(R.train_max) + ' 張', x0 + 6, Y(R.train_max) - 16, 19, K.soft, 'left', 700);
   const upto = Math.floor(clamp((st - 0.8) / 4, 0, 1) * (TN - 1));
@@ -308,11 +319,11 @@ function drawBell() {
   const cx = 800, base = VH - 210, sx = 150, hh = VH * 0.36, zc = 1.2816 * ease((st - 1.6) / 3.2), Yz = z => base - hh * Math.exp(-z * z / 2);
   g.beginPath(); g.moveTo(cx - 3.4 * sx, base); for (let z = -3.4; z <= zc + 0.001; z += 0.04) g.lineTo(cx + z * sx, Yz(z)); g.lineTo(cx + zc * sx, base); g.closePath(); g.fillStyle = 'rgba(255,169,77,.28)'; g.fill();
   glow(K.gold, 14); g.strokeStyle = K.gold; g.lineWidth = 4; g.beginPath(); for (let z = -3.4; z <= 3.4; z += 0.04) z === -3.4 ? g.moveTo(cx + z * sx, Yz(z)) : g.lineTo(cx + z * sx, Yz(z)); g.stroke(); noglow();
-  rr(cx - 3.5 * sx, base, 7 * sx, 2, 1, K.line);
-  rr(cx - 1, base - hh, 2, hh, 1, 'rgba(255,255,255,.35)'); tx('模型的預測', cx, base + 30, 22, K.soft, 'center', 700);
-  if (st > 1.6) { rr(cx + zc * sx - 1.5, Yz(zc) - 26, 3, base - Yz(zc) + 26, 1.5, K.ink); tx('建議備貨量', cx + zc * sx, base + 30, 22, K.gold, 'center', 800); tx('預測 + ' + (zc * D.sigma).toFixed(0) + ' 張', cx + zc * sx, base + 60, 20, K.soft, 'center'); }
+  axes(cx - 3.5 * sx, base - hh, cx + 3.5 * sx, base, { noY: true, xt: [-3, -2, -1, 0, 1, 2, 3].map(z => [cx + z * sx, (z > 0 ? '+' : z < 0 ? '−' : '') + Math.abs(Math.round(z * D.sigma))]) });
+  tx('實際 − 預測（張）', cx + 3.5 * sx + 14, base + 21, 17, K.muted, 'left');
+  rr(cx - 1, base - hh, 2, hh, 1, 'rgba(255,255,255,.35)'); tx('模型的預測', cx, base + 54, 22, K.soft, 'center', 700);
+  if (st > 1.6) { rr(cx + zc * sx - 1.5, Yz(zc) - 26, 3, base - Yz(zc) + 26, 1.5, K.ink); tx('建議備貨量', cx + Math.max(zc, 0.95) * sx, base + 54, 22, K.gold, 'left', 800); tx('預測 + ' + (zc * D.sigma).toFixed(0) + ' 張', cx + Math.max(zc, 0.95) * sx, base + 82, 20, K.soft, 'left'); }
   glow(K.gold, 22); num((50 * (1 + erf(zc / Math.SQRT2))).toFixed(0) + '%', cx - 60, base - hh * 0.42, 84, K.gold, 'center'); noglow(); tx('的日子夠賣', cx - 60, base - hh * 0.42 + 62, 22, K.soft, 'center', 700);
-  tx('← 實際比預測少', cx - 2.6 * sx, base + 30, 19, K.muted, 'center'); tx('實際比預測多 →', cx + 2.9 * sx, base + 30, 19, K.muted, 'center');
 }
 
 /* ---------- Ridge／隨機森林／梯度提升 的原理（數字為示意） ---------- */
