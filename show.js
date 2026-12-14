@@ -224,6 +224,7 @@ function drawCost() {
   num('€' + fmt(CP[k]), X(CQ[k]), Y(CP[k]) - 44, 40, K.gold, 'center');
   if (st > 7.2) { g.globalAlpha = ease((st - 7.2) / 0.6); tx('最賺的備法', X(CQ[CBEST]), Y(CP[CBEST]) - 92, 26, K.ink, 'center', 800); g.globalAlpha = 1; }
   tx('118 天、8 種熱賣麵包的毛利', x0, y0 - 30, 21, K.muted, 'left', 700);
+  if (st > 7.6) { g.globalAlpha = ease((st - 7.6) / 0.6); tx('原理（報童模型）：最賺的服務水準 ＝ 毛利 ÷（毛利＋成本）', x1, y0 - 30, 21, K.soft, 'right', 700); g.globalAlpha = 1; }
 }
 
 /* ---------- 封面：雷達 ---------- */
@@ -250,6 +251,68 @@ function drawRadar() {
     tx(b.zh, x + 18, y - 9, 20, K.ink, 'left', 700); num(fmt(b.v), x + 18, y + 15, 19, K.gold, 'left');
   });
   g.globalAlpha = 1;
+}
+
+/* ---------- 方法與原理（新增場次用的動畫） ---------- */
+const PIPE = [['蒐集', '23 萬筆交易＋天氣＋假日'], ['清理', '去重、退貨、離群值'], ['探索', '季節、星期、時段'], ['檢定', 't-test、ANOVA'], ['選模型', '5 種方法'], ['訓練調參', '時序交叉驗證'], ['評估', '誤差＋缺貨天數']];
+function drawPipeline() {
+  const y = VH * 0.52, x = i => 170 + i * 210, prog = clamp((st - 0.6) / 4.2, 0, 1);
+  rr(170, y - 2, 1260, 4, 2, 'rgba(255,255,255,.10)');
+  glow(K.gold, 16); rr(170, y - 2.5, 1260 * prog, 5, 2.5, K.gold); noglow();
+  PIPE.forEach(([n, d], i) => {
+    const on = prog >= i / 6 - 0.001, e = ease((st - 0.6 - i * 0.7) / 0.5);
+    if (on) glow(K.gold, 22); circle(x(i), y, on ? 30 + 6 * (1 - e) : 26, on ? K.gold : '#2A3843'); noglow();
+    num(String(i + 1), x(i), y + 1, 28, on ? '#0C1319' : K.muted, 'center');
+    g.globalAlpha = on ? 1 : 0.35; tx(n, x(i), y + 70, 30, K.ink, 'center', 800); tx(d, x(i), y + 108, 18, K.soft, 'center', 500); g.globalAlpha = 1;
+  });
+}
+const FX = TE.naive, FY = TE.actual, FMX = FX.reduce((a, b) => a + b, 0) / TN, FMY = FY.reduce((a, b) => a + b, 0) / TN;
+const FB = FX.reduce((s, v, i) => s + (v - FMX) * (FY[i] - FMY), 0) / FX.reduce((s, v) => s + (v - FMX) * (v - FMX), 0);
+function drawFit() {
+  const x0 = 1010, x1 = 1500, y0 = VH * 0.34, y1 = VH - 180, X = v => x0 + (x1 - x0) * (v - 120) / 400, Y = v => y1 - (y1 - y0) * (v - 120) / 400;
+  rr(x0, y1, x1 - x0, 2, 1, K.line); rr(x0, y0, 2, y1 - y0, 1, K.line);
+  tx('上週同一天的來客', (x0 + x1) / 2, y1 + 26, 18, K.muted, 'center'); tx('今天的來客', x0 + 8, y0 - 16, 18, K.muted, 'left');
+  const k = ease((st - 1.4) / 3.2), b = FB * k, a = FMY - b * FMX; let sse = 0;
+  g.strokeStyle = 'rgba(255,90,74,.55)'; g.lineWidth = 1.5;
+  for (let i = 0; i < TN; i++) { const p = a + b * FX[i]; sse += (FY[i] - p) * (FY[i] - p); if (st > 0.8) { g.beginPath(); g.moveTo(X(FX[i]), Y(FY[i])); g.lineTo(X(FX[i]), Y(p)); g.stroke(); } }
+  for (let i = 0; i < TN; i++) { g.globalAlpha = ease((st - i * 0.006) / 0.5); circle(X(FX[i]), Y(FY[i]), 4, '#C3CDD3'); } g.globalAlpha = 1;
+  if (st > 0.8) { glow(K.gold, 16); g.strokeStyle = K.gold; g.lineWidth = 4; g.beginPath(); g.moveTo(X(130), Y(a + b * 130)); g.lineTo(X(500), Y(a + b * 500)); g.stroke(); noglow(); tx('誤差（紅線）平方和', x1, y0 + 4, 18, K.muted, 'right'); num(fmt(sse / 1000) + ' 千', x1, y0 + 34, 30, K.red, 'right'); }
+}
+function drawFolds() {
+  const x0 = 110, w = 700, y0 = VH * 0.37, rowH = 62;
+  tx('時間 →', x0 + w, y0 - 26, 18, K.muted, 'right');
+  for (let f = 0; f < 5; f++) {
+    const t = st - 0.6 - f * 0.7; if (t < 0) break; const e = ease(t / 0.6), tr = w * (f + 1) / 6, va = w / 6, y = y0 + f * rowH;
+    rr(x0, y, w, 38, 8, 'rgba(255,255,255,.05)'); rr(x0, y, tr * e, 38, 8, '#567C96');
+    if (e > 0.6) { glow(K.gold, 14); rr(x0 + tr + 3, y, va * ease((t - 0.4) / 0.5) - 3, 38, 8, K.gold); noglow(); }
+    tx('第 ' + (f + 1) + ' 次', x0 - 14, y + 20, 19, K.muted, 'right', 700);
+  }
+  rr(x0, y0 + 5 * rowH + 14, 22, 16, 4, '#567C96'); tx('用過去的資料學習', x0 + 32, y0 + 5 * rowH + 22, 19, K.soft, 'left', 700);
+  rr(x0 + 250, y0 + 5 * rowH + 14, 22, 16, 4, K.gold); tx('用接下來的一段驗證', x0 + 282, y0 + 5 * rowH + 22, 19, K.soft, 'left', 700);
+}
+const MP = D.models_pred || {}, ORD = TE.actual.map((v, i) => i).sort((a, b) => TE.actual[a] - TE.actual[b]);
+const smo = arr => ORD.map((_, k) => { let s = 0, n = 0; for (let j = Math.max(0, k - 6); j <= Math.min(TN - 1, k + 6); j++) { s += arr[ORD[j]]; n++; } return s / n; });
+const XA = smo(TE.actual), XL = smo(MP['線性迴歸'] || TE.lr), XR = smo(MP['Random Forest'] || TE.lr), XH = smo(MP['HistGradientBoosting'] || TE.lr);
+function drawExtrap() {
+  const x0 = 170, x1 = 1330, y0 = VH * 0.34, y1 = VH - 170, X = k => x0 + (x1 - x0) * k / (TN - 1), Y = v => y1 - (y1 - y0) * (v - 150) / 360;
+  rr(x0, y1, x1 - x0, 2, 1, K.line); tx('考試期的 118 天，從最冷清排到最熱鬧 →', x0, y1 + 28, 19, K.muted, 'left');
+  g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2; g.setLineDash([10, 8]); g.beginPath(); g.moveTo(x0, Y(R.train_max)); g.lineTo(x1, Y(R.train_max)); g.stroke(); g.setLineDash([]);
+  tx('去年看過的最高紀錄：' + fmt(R.train_max) + ' 張', x0 + 6, Y(R.train_max) - 16, 19, K.soft, 'left', 700);
+  const upto = Math.floor(clamp((st - 0.8) / 4, 0, 1) * (TN - 1));
+  const line = (arr, c, w, gl) => { if (gl) glow(c, 14); g.strokeStyle = c; g.lineWidth = w; g.lineJoin = 'round'; g.beginPath(); for (let k = 0; k <= upto; k++) k ? g.lineTo(X(k), Y(arr[k])) : g.moveTo(X(k), Y(arr[k])); g.stroke(); noglow(); };
+  line(XA, K.ink, 3.5); line(XR, '#6FA8C9', 4); line(XH, '#4E86A8', 3); line(XL, K.gold, 4.5, true);
+  if (upto >= TN - 2) { const k = TN - 1; tx('實際', X(k) + 12, Y(XA[k]), 22, K.ink, 'left', 800); tx('線性迴歸', X(k) + 12, Y(XL[k]) + 2, 22, K.gold, 'left', 800); tx('隨機森林', X(k) + 12, Y(XR[k]) + 4, 20, '#6FA8C9', 'left', 700); tx('梯度提升', X(k) + 12, Y(XH[k]) + 28, 20, '#4E86A8', 'left', 700); }
+}
+const erf = x => { const s = x < 0 ? -1 : 1, a = Math.abs(x), t = 1 / (1 + 0.3275911 * a); return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a)); };
+function drawBell() {
+  const cx = 800, base = VH - 210, sx = 150, hh = VH * 0.36, zc = 1.2816 * ease((st - 1.6) / 3.2), Yz = z => base - hh * Math.exp(-z * z / 2);
+  g.beginPath(); g.moveTo(cx - 3.4 * sx, base); for (let z = -3.4; z <= zc + 0.001; z += 0.04) g.lineTo(cx + z * sx, Yz(z)); g.lineTo(cx + zc * sx, base); g.closePath(); g.fillStyle = 'rgba(255,169,77,.28)'; g.fill();
+  glow(K.gold, 14); g.strokeStyle = K.gold; g.lineWidth = 4; g.beginPath(); for (let z = -3.4; z <= 3.4; z += 0.04) z === -3.4 ? g.moveTo(cx + z * sx, Yz(z)) : g.lineTo(cx + z * sx, Yz(z)); g.stroke(); noglow();
+  rr(cx - 3.5 * sx, base, 7 * sx, 2, 1, K.line);
+  rr(cx - 1, base - hh, 2, hh, 1, 'rgba(255,255,255,.35)'); tx('模型的預測', cx, base + 30, 22, K.soft, 'center', 700);
+  if (st > 1.6) { rr(cx + zc * sx - 1.5, Yz(zc) - 26, 3, base - Yz(zc) + 26, 1.5, K.ink); tx('建議備貨量', cx + zc * sx, base + 30, 22, K.gold, 'center', 800); tx('預測 + ' + (zc * D.sigma).toFixed(0) + ' 張', cx + zc * sx, base + 60, 20, K.soft, 'center'); }
+  glow(K.gold, 22); num((50 * (1 + erf(zc / Math.SQRT2))).toFixed(0) + '%', cx - 60, base - hh * 0.42, 84, K.gold, 'center'); noglow(); tx('的日子夠賣', cx - 60, base - hh * 0.42 + 62, 22, K.soft, 'center', 700);
+  tx('← 實際比預測少', cx - 2.6 * sx, base + 30, 19, K.muted, 'center'); tx('實際比預測多 →', cx + 2.9 * sx, base + 30, 19, K.muted, 'center');
 }
 
 /* ---------- 場次（每場進場後自動播放） ---------- */
@@ -305,15 +368,15 @@ const S = [
     form: () => formCalendar('split'), cues: [[0, () => cap(`用前 ${R.split.train[2]} 天<span class="b">學習</span>，拿最後 ${R.split.test[2]} 天<span class="g">考試</span>`)], [5, () => cap('讓 <span class="g">5 種方法</span>來比賽，看誰猜得最準')]], draw: drawCalendarLabels,
     say: '怎麼知道模型準不準？我們讓模型用前面 469 天學習，再拿它沒看過的最後 118 天來考試，這樣才不會偷看答案。然後讓五種方法比賽，從最簡單的「照上週備」，到比較複雜的隨機森林、梯度提升。' },
   { tag: '評估與調參 10%', html: () => shell('比賽結果（考試期 118 天）', `每日來客 <b>MAPE ${f1(NVm['MAPE(%)'])}% → ${f1(LRm['MAPE(%)'])}%</b>、<b>R² ${LRm['R²'].toFixed(2)}</b>｜滾動式評估（每週重新訓練）後排名不變，線性迴歸 MAE ${f1(R.rolling.find(r => r['模型'] === '線性迴歸')['滾動式 MAE'])}｜訓練期最高 ${fmt(R.train_max)} 張／天，測試期 ${fmt(R.test_max)} 張`),
-    form: () => formAmbient(0.10), cues: [[0, () => cap('誰猜得最準？')], [4.4, () => cap(`最準的是<span class="g">最簡單的線性迴歸</span>：每天只差 ${fmt(LRm.MAE)} 張單`)], [9, () => cap('為什麼？今年夏天比去年<span class="g">更旺</span>，<br>複雜的模型沒看過，就猜不到那麼高')]], draw: drawRace,
-    say: '結果出乎意料，最準的是最簡單的線性迴歸，平均每天只差 28 張單，照上週備是 43 張。為什麼複雜的模型反而輸？因為今年夏天比去年更旺，複雜的模型沒看過這麼高的數字，就猜不上去。我們每週重新訓練再比一次，結果還是一樣。' },
+    form: () => formAmbient(0.10), cues: [[0, () => cap('誰猜得最準？')], [4.4, () => cap(`最準的是<span class="g">最簡單的線性迴歸</span>：每天只差 ${fmt(LRm.MAE)} 張單`)], [9, () => cap(`照上週備是每天差 ${fmt(NVm.MAE)} 張：<span class="g">誤差少了三分之一</span>`)]], draw: drawRace,
+    say: '結果出乎意料，最準的是最簡單的線性迴歸，平均每天只差 28 張單，照上週備是 43 張。誤差少了三分之一。' },
   { tag: '創新性與主題設計 30%', html: () => shell('創新一｜模型會說為什麼', `線性迴歸的預測＝各因子貢獻相加；例：2022/08/15（週一，聖母升天節）`),
     form: () => formAmbient(0.10), cues: [[0, () => cap('8/15 是假日。模型猜會來幾位客人？')], [7.6, () => cap(`模型猜 <span class="g">${fmt(TE.lr[ex])}</span>，實際 <span class="g">${fmt(TE.actual[ex])}</span>。而且它說得出<span class="g">為什麼</span>`)]], draw: drawBlocks,
     say: '線性迴歸還有一個好處：它說得出為什麼。以 8 月 15 日這個假日為例，平常的量是 165，因為是八月旺季加 143，最近生意好再加 89，國定假日加 57。加起來 459，實際是 447。老闆一看就懂這天為什麼要多備。' },
   { tag: '創新性與主題設計 30%', html: () => shell('創新二｜預測每一種麵包', `銷量前 8 名品項（佔總銷量 ${R.top_share}%）；示範日 2022/07/21，前一週為國慶假日｜整個測試期 WAPE：傳統長棍 ${f1(R.items[0]['經驗法 WAPE(%)'])}% → ${f1(R.items[0]['線性迴歸 WAPE(%)'])}%；例外為日均僅 12.5 個的穀物長棍`),
     form: () => formAmbient(0.10), cues: [[0, () => cap('7/21：照上週（假日）的量備，<span class="m">每一種都備太多</span>')], [2.6, () => cap('<span class="g">我們的建議量</span>')], [5.2, () => cap('跟<b>實際賣出</b>的量比一比')], [8.4, () => cap(`8 種熱賣麵包，有 <span class="g">${nBetter} 種</span>我們比較準`)]], draw: drawItems,
     say: '同樣的方法，我們用來預測每一種麵包。灰色是照上週備的量，因為上週是假日，所以每一種都備太多。金色是我們的建議，白色是實際賣出的量，可以看到金色貼近很多。整個考試期下來，八種熱賣麵包有七種我們比較準。' },
-  { tag: '創新性與主題設計 30%', html: () => shell('創新三｜把 118 天重播一次', `建議備貨量＝預測＋1.28σ（P90，σ＝${f1(D.sigma)} 張）；測試期 ${f1(R.coverage['線性迴歸＋常態'].P90)}% 的日子夠用（目標 90%）｜對照：經驗法多備兩成缺 ${simRow('經驗法＋20%')['缺貨天數']} 天，但每天多備 ${f1(simRow('經驗法＋20%')['平均多備(張單)'])} 張（模型 ${f1(simRow('線性迴歸 P90')['平均多備(張單)'])} 張）`),
+  { tag: '創新性與主題設計 30%', html: () => shell('創新三｜把 118 天重播一次（驗證）', `建議備貨量＝預測＋1.28σ（P90，σ＝${f1(D.sigma)} 張）；測試期 ${f1(R.coverage['線性迴歸＋常態'].P90)}% 的日子夠用（目標 90%）｜對照：經驗法多備兩成缺 ${simRow('經驗法＋20%')['缺貨天數']} 天，但每天多備 ${f1(simRow('經驗法＋20%')['平均多備(張單)'])} 張（模型 ${f1(simRow('線性迴歸 P90')['平均多備(張單)'])} 張）`),
     form: () => formAmbient(0.08), cues: [[0, () => cap('考試期的 118 天，每天實際來了多少客人')], [1.6, () => cap('照上週的量備：<span class="r">紅色</span>是不夠賣的日子')], [8.2, () => cap('換成照我們的模型備')], [13.4, () => cap(`不夠賣的日子：<span class="r">${NVD} 天</span> → <span class="g">${P90D} 天</span>`)]], draw: drawReplay,
     say: `把考試期的 118 天重播一次。照上週的量備，紅色是不夠賣的日子，總共 ${NVD} 天，差不多每兩天就有一天賣完。換成我們的模型，只剩 ${P90D} 天。` },
   { tag: '創新性與主題設計 30%', html: () => shell('創新四｜到底該備多少最划算', `報童模型：最適備料分位數 q* ＝ 毛利率；毛利率 60% 為假設｜依 P60 備料毛利 €${fmt(NW.profit_qstar)}，經驗法 €${fmt(NW.profit_naive)}｜未計入客人撲空的長期損失`),
@@ -371,6 +434,42 @@ function frame(t) {
 }
 /* ---------- 手機遙控（線上版才有；離線開啟時自動略過） ---------- */
 const NAMES = ['封面', '情境一：備太少', '情境二：備太多', '我們的目標', '資料從哪裡來', '資料清理', '探索：600 天的日曆', '統計檢定', '怎麼訓練、怎麼考試', '比賽結果', '創新一：模型會說為什麼', '創新二：預測每一種麵包', '創新三：118 天重播', '創新四：怎麼備最划算', '麵包準了，袋子就準了', '結論與反思', '謝謝聆聽'];
+/* ---------- 新增的方法與原理場次（插入到指定場次之後） ---------- */
+function addAfter(prev, name, scene) { const k = NAMES.indexOf(prev); S.splice(k + 1, 0, scene); NAMES.splice(k + 1, 0, name); }
+const cvRow = n => R.cv.find(c => c.model === n) || { cv_mae: 0, params: {} }, rollRow = n => R.rolling.find(r => r['模型'] === n);
+const ptxt = p => Object.entries(p).filter(e => e[0] !== 'n_estimators' && e[0] !== 'max_iter').map(e => ({ alpha: 'alpha', max_depth: '樹深', min_samples_leaf: '葉節點最少樣本', max_features: '特徵抽樣比例', learning_rate: '學習率', l2_regularization: 'L2' }[e[0]] || e[0]) + ' ' + (e[1] === null ? '不限' : e[1])).join('、') || '（沒有要調的參數）';
+addAfter('我們的目標', '研究流程', { tag: '研究方法', html: () => shell('研究方法｜資料科學七階段', '依課程要求的流程進行：Gathering → Cleaning → EDA → Statistical Testing → Choosing a Model → Training → Evaluation；全部步驟都在 Jupyter Notebook，可重現'),
+  form: () => formAmbient(0.10), cues: [[0, () => cap('我們照<span class="g">七個步驟</span>，一步一步做')], [5.6, () => cap('最後不只看誤差，還看<span class="g">店家會缺貨幾天</span>')]], draw: drawPipeline,
+  say: '研究方法上，我們照課程的七個階段進行：蒐集資料、清理、探索、統計檢定、選擇模型、訓練調參，最後評估。比較特別的是最後一步，我們不只看誤差，還模擬店家實際會缺貨幾天。' });
+addAfter('統計檢定', '模型看哪些線索', { tag: '模型選擇與訓練 20%', html: () => shell('特徵工程', '類別特徵（星期、月份）以 <b>One-hot 編碼</b>並去掉一個基準（避免虛擬變數陷阱）；數值特徵標準化；落後特徵（lag）一律 ≥ 7 天，避免<b>資料洩漏</b>',
+    `<div class="sp"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:1.2rem"><div class="card" data-t="0.8"><div class="k">日曆</div><div class="v" style="font-size:2.2rem">星期・月份</div><p>週日最忙、夏天最旺</p></div><div class="card" data-t="1.6"><div class="k">天氣</div><div class="v" style="font-size:2.2rem">最高溫・降雨</div><p>來自天氣 API</p></div><div class="card" data-t="2.4"><div class="k">特殊日子</div><div class="v" style="font-size:2.2rem">假日・假日前一天・宵禁</div><p>來自政府公告</p></div><div class="card" data-t="3.2" style="border-color:var(--gold)"><div class="k">最近的生意</div><div class="v g" style="font-size:2.2rem">7 天前・14 天前・前一週平均</div><p>代表最近的熱度</p></div></div><div class="sp"></div>`),
+  form: () => formAmbient(0.10), cues: [[0, () => cap('模型預測時，看 <span class="g">10 條線索</span>')], [5, () => cap('「最近的生意」只用 <span class="g">7 天以前</span>的：老闆是提前一週規劃的')]],
+  say: '模型預測的時候看十條線索，分成四類：日曆上的星期和月份、天氣、特殊日子，還有最近的生意。要注意的是「最近的生意」我們只用七天以前的數字，因為老闆是提前一週規劃，預測當下不可能知道昨天賣多少，這樣才不會偷看未來。' });
+addAfter('怎麼訓練、怎麼考試', '五種方法的原理', { tag: '模型選擇與訓練 20%', html: () => shell('選擇模型', '任務類型：<b>迴歸</b>（預測連續的數量）；由簡到繁比較 5 種方法。右圖為真實資料：每一點是考試期的一天',
+    `<div class="row" style="margin-top:.6rem"><div style="flex:1.6"><table style="font-size:1.3rem"><tr><th>方法</th><th>它怎麼猜</th><th>為什麼選它</th></tr>
+    <tr data-t="0.6"><td><b>照上週備</b></td><td>直接抄上週同一天</td><td>老闆現在的做法，當比較基準</td></tr>
+    <tr data-t="1.4" class="win"><td><b>線性迴歸</b></td><td>各因素的影響相加</td><td>說得出每個因素影響多少</td></tr>
+    <tr data-t="2.2"><td><b>Ridge</b></td><td>線性迴歸＋限制係數</td><td>氣溫和月份重疊時較穩</td></tr>
+    <tr data-t="3.0"><td><b>隨機森林</b></td><td>很多棵決策樹投票</td><td>能抓「假日＋週日」的組合</td></tr>
+    <tr data-t="3.8"><td><b>梯度提升</b></td><td>一棵棵修正前面的錯</td><td>表格資料上通常最準</td></tr></table></div><div style="flex:1"></div></div><div class="sp"></div>`),
+  form: () => formAmbient(0.08), cues: [[0, () => cap('五種方法，從最簡單到最複雜')], [5.4, () => cap('線性迴歸的原理：找一條線，讓<span class="r">誤差</span>加起來最小')]], draw: drawFit,
+  say: '我們選了五種方法，由簡單到複雜。「照上週備」是老闆現在的做法，當作比較基準。線性迴歸是把每個因素的影響加起來，右邊的動畫就是它的原理：找一條線，讓所有點到線的誤差加起來最小。Ridge 是它的改良版。隨機森林和梯度提升是用很多棵決策樹，可以抓到比較複雜的組合。' });
+addAfter('五種方法的原理', '調參', { tag: '評估與調參 10%', html: () => shell('訓練與調參', '<b>GridSearchCV</b> 逐一嘗試參數組合，以 <b>TimeSeriesSplit(n_splits=5)</b> 做時序交叉驗證，評分標準為 MAE；只使用訓練集的 469 天',
+    `<div class="sp"></div><div class="row"><div style="flex:1.15"></div><div style="flex:1" data-t="4.4"><table><tr><th>模型</th><th>調出來的最佳設定</th><th class="n">驗證誤差</th></tr>
+    ${['Ridge', 'Random Forest', 'HistGradientBoosting', '線性迴歸'].map(n => `<tr><td><b>${{ 'Random Forest': '隨機森林', 'HistGradientBoosting': '梯度提升' }[n] || n}</b></td><td style="font-size:1.2rem">${ptxt(cvRow(n).params)}</td><td class="n">${f1(cvRow(n).cv_mae)}</td></tr>`).join('')}</table></div></div><div class="sp"></div>`),
+  form: () => formAmbient(0.08), cues: [[0, () => cap('每一組設定，都用「<span class="b">過去學</span>、<span class="g">未來考</span>」測 5 次')], [4.6, () => cap('平均誤差最小的那組設定，就是最佳參數')]], draw: drawFolds,
+  say: '每個模型都有可以調整的設定。我們的做法是：每一組設定都測五次，每次都用過去的資料學習、用接下來的一段驗證，這叫時序交叉驗證。五次平均誤差最小的那一組，就是最佳參數。右邊是每個模型調出來的結果。' });
+addAfter('比賽結果', '成績單', { tag: '評估與調參 10%', html: () => shell('評估指標（考試期 118 天）', '<b>MAE</b>：平均每天差幾張單｜<b>RMSE</b>：大錯會被放大｜<b>MAPE</b>：平均差幾成｜<b>R²</b>：模型解釋了多少比例的變化（越接近 1 越好）｜滾動式：每週用最新資料重新訓練',
+    `<table style="margin-top:1.4rem;font-size:2rem"><tr><th>方法</th><th class="n">MAE</th><th class="n">RMSE</th><th class="n">MAPE</th><th class="n">R²</th><th class="n">每週重新訓練後的 MAE</th></tr>
+    ${[['線性迴歸', '線性迴歸'], ['Random Forest', '隨機森林'], ['HistGradientBoosting', '梯度提升'], ['Ridge', 'Ridge'], ['經驗法（上週同日）', '照上週備']].map(([k, zh], i) => `<tr data-t="${0.5 + i * 0.5}" class="${i === 0 ? 'win' : ''}"><td><b>${zh}</b></td><td class="n">${f1(EV[k].MAE)}</td><td class="n">${f1(EV[k].RMSE)}</td><td class="n">${f1(EV[k]['MAPE(%)'])}%</td><td class="n">${EV[k]['R²'].toFixed(2)}</td><td class="n">${rollRow(k) ? f1(rollRow(k)['滾動式 MAE']) : '—'}</td></tr>`).join('')}</table><div class="sp"></div>`),
+  form: () => formAmbient(0.14), cues: [[0, () => cap('完整成績單：四個指標，<span class="g">線性迴歸都是第一</span>')], [4.2, () => cap('每週用最新資料重新訓練，<span class="g">排名還是一樣</span>')]],
+  say: '這是完整的成績單。我們看四個指標：MAE 是平均每天差幾張單，RMSE 會把大的錯誤放大，MAPE 是平均差幾成，R 平方是模型解釋了多少變化。四個指標線性迴歸都是第一。最右邊一欄是每週用最新資料重新訓練的結果，排名還是一樣。' });
+addAfter('成績單', '為什麼複雜的模型輸了', { tag: '評估與調參 10%', html: () => shell('找原因', `最旺的 20% 日子平均少估：線性迴歸 ${f1(R.peak_bias.find(p => p['模型'] === '線性迴歸')['固定切分：旺日平均偏誤'])} 張、隨機森林 ${f1(R.peak_bias.find(p => p['模型'] === 'Random Forest')['固定切分：旺日平均偏誤'])} 張、梯度提升 ${f1(R.peak_bias.find(p => p['模型'] === 'HistGradientBoosting')['固定切分：旺日平均偏誤'])} 張｜滾動式評估後梯度提升縮小到 ${f1(R.peak_bias.find(p => p['模型'] === 'HistGradientBoosting')['滾動式：旺日平均偏誤'])} 張，但排名不變`),
+  form: () => formAmbient(0.08), cues: [[0, () => cap('為什麼複雜的模型反而輸？')], [5.2, () => cap(`越熱鬧的日子，樹模型<span class="b">越跟不上</span>：<br>它猜不出比「看過的最高紀錄」更高的數字`)]], draw: drawExtrap,
+  say: '為什麼複雜的模型反而輸？這張圖把考試期的 118 天從最冷清排到最熱鬧。白線是實際來客，金線是線性迴歸，藍線是兩個樹模型。可以看到越熱鬧的日子，藍線越跟不上。原因是樹模型猜不出比它看過的最高紀錄更高的數字，而今年夏天剛好比去年更旺。線性迴歸可以把季節和最近的熱度相加，所以跟得上。' });
+addAfter('創新二：預測每一種麵包', '備貨量怎麼算', { tag: '創新性與主題設計 30%', html: () => shell('創新三｜從預測到備貨量', `建議備貨量 ＝ 預測 ＋ z × σ；σ ＝ 訓練誤差的標準差 ${f1(D.sigma)} 張，z ＝ 1.28 對應 90% 服務水準（P90）｜實測：考試期有 <b>${f1(R.coverage['線性迴歸＋常態'].P90)}%</b> 的日子夠賣，與理論值 90% 相符`),
+  form: () => formAmbient(0.08), cues: [[0, () => cap('預測一定有誤差。只備「預測的量」，<span class="r">有一半的日子會不夠</span>')], [5, () => cap(`多備 <span class="g">${fmt(1.2816 * D.sigma)} 張</span>，就有 <span class="g">90%</span> 的日子夠賣`)]], draw: drawBell,
+  say: '有了預測，要備多少？預測一定有誤差，如果只備剛好預測的量，大約有一半的日子會不夠賣。所以要多備一點。我們量過模型平常的誤差，算出只要多備 48 張，就有九成的日子夠賣。實際拿考試期來驗證，是 90.7%，跟理論幾乎一樣。' });
 const REMOTE = /remote/.test(location.hash) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 700);
 let room = null;
 function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') mqPub('state', { i: si }, true); }
