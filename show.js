@@ -449,6 +449,7 @@ function go(i) {
   if (s.form) s.form();
   $('#pg').textContent = pgText(); $('#bar').style.width = ((si + 1) / S.length * 100) + '%';
   try { history.replaceState(null, '', '#' + (si + 1)); } catch (e) { }
+  { const pe = $('#pair'); if (pe) pe.style.display = si === 0 ? '' : 'none'; }
   emitState();
 }
 window.addEventListener('keydown', e => {
@@ -550,22 +551,29 @@ const okIdx = d => d && Number.isInteger(d.i) && d.i >= 0 && d.i < S.length;
 const LOCAL = location.protocol === 'http:';
 /* 公開網址版：筆電與手機透過公開的 MQTT 轉發服務同步「第幾場」，只傳場次編號 */
 const HOSTED = (location.protocol === 'https:' && !/claude/.test(location.hostname)) || /relay=1/.test(location.search);
-const MQ_TOPIC = 'blradar/502c653b50d1', MQ_URLS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+/* 4 碼配對碼：展示端自動產生並顯示在封面左下角；遙控器輸入同一組碼才會連到這場展演。
+   其他展示端按 P 輸入同一組碼，就會一起被控制。網址加 ?c=1234 也可以直接指定。 */
+const CODE_KEY = 'blradar-code';
+const getCode = () => { const m = location.search.match(/[?&]c=(\d{4})(?!\d)/); let c = m ? m[1] : null; try { if (c) localStorage.setItem(CODE_KEY, c); else c = localStorage.getItem(CODE_KEY); } catch (e) { } return /^\d{4}$/.test(c || '') ? c : null; };
+const setCode = c => { try { localStorage.setItem(CODE_KEY, c); } catch (e) { } const u = location.pathname + location.search.replace(/([?&])c=\d+&?/, '$1').replace(/[?&]$/, '') + location.hash; location.replace(u); location.reload(); };
+const askCode = msg => { const c = (prompt(msg, '') || '').trim(); if (/^\d{4}$/.test(c)) setCode(c); else if (c) alert('配對碼是 4 個數字'); };
+let PAIR = getCode();
+const MQ_BASE = 'blradar/502c653b50d1', MQ_T = () => MQ_BASE + '/' + PAIR, MQ_URLS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 let mq = null;
 function useMqtt(onMsg, onConn) {
-  if (!HOSTED || !window.mqtt) return;
+  if (!HOSTED || !window.mqtt || !PAIR) return;
   let k = 0, ever = false;
   const start = () => {
     const c = window.mqtt.connect(MQ_URLS[k % MQ_URLS.length], { clientId: 'r' + Math.random().toString(16).slice(2, 12), connectTimeout: 7000, reconnectPeriod: 2500, keepalive: 30 });
     mq = c;
-    c.on('connect', () => { ever = true; c.subscribe(MQ_TOPIC + '/#'); onConn(true); });
+    c.on('connect', () => { ever = true; c.subscribe(MQ_T() + '/#'); onConn(true); });
     c.on('close', () => { onConn(false); if (!ever) { try { c.end(true); } catch (e) { } k++; setTimeout(start, 400); } });
     c.on('error', () => { });
-    c.on('message', (t, p) => { try { onMsg(t.slice(MQ_TOPIC.length + 1), JSON.parse(p.toString())); } catch (e) { } });
+    c.on('message', (t, p) => { try { onMsg(t.slice(MQ_T().length + 1), JSON.parse(p.toString())); } catch (e) { } });
   };
   start();
 }
-const mqPub = (sub, obj, retain) => { if (mq && mq.connected) mq.publish(MQ_TOPIC + '/' + sub, JSON.stringify(obj), { retain: !!retain }); };
+const mqPub = (sub, obj, retain) => { if (mq && mq.connected) mq.publish(MQ_T() + '/' + sub, JSON.stringify(obj), { retain: !!retain }); };
 const api = (path, body) => fetch('/api/' + path, body ? { method: 'POST', body: JSON.stringify(body) } : { cache: 'no-store' }).then(r => r.json());
 if (REMOTE) {
   document.body.classList.add('remote');
@@ -591,7 +599,13 @@ if (REMOTE) {
     if (sub === 'hello') beat();   // 新開的裝置：告訴它現在第幾場
   }, c => { setConn(c); if (c) mqPub('hello', { id: MYID }); });
   setInterval(beat, 3000);   // 每 3 秒重送目前場次（版本號不變，已同步的裝置不會有反應）
-  if (HOSTED) $('#rm-conn').textContent = '連線中…';
+  if (HOSTED) {
+    $('#rm-conn').textContent = PAIR ? '連線中…' : '尚未配對';
+    const pb = document.createElement('button'); pb.id = 'rm-pair'; pb.textContent = PAIR ? '配對碼 ' + PAIR + '（點此更換）' : '輸入配對碼';
+    pb.addEventListener('click', () => askCode('請輸入投影畫面封面左下角的 4 碼配對碼'));
+    rm.insertBefore(pb, rm.children[1]);
+    if (!PAIR) setTimeout(() => askCode('請輸入投影畫面封面左下角的 4 碼配對碼'), 300);
+  }
   else if (LOCAL && !(window.claude && window.claude.use)) setInterval(() => api('state').then(d => { setConn(true); if (okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }).catch(() => setConn(false)), 1000);
   else if (!(window.claude && window.claude.use)) $('#rm-conn').textContent = '離線（無法遙控）';
   try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => { }); } catch (e) { }
@@ -606,6 +620,11 @@ if (REMOTE) {
     r.onPeers(ch => { if (ch.joined && ch.joined.length) emitState(); });
     setInterval(emitState, 4000); emitState();
   });
+  if (HOSTED) {
+    if (!PAIR) { PAIR = String(1000 + Math.floor(Math.random() * 9000)); try { localStorage.setItem(CODE_KEY, PAIR); } catch (e) { } }
+    const pe = document.createElement('div'); pe.id = 'pair'; pe.innerHTML = '遙控配對碼 <b>' + PAIR + '</b>'; document.body.appendChild(pe); pe.style.display = si === 0 ? '' : 'none';
+    window.addEventListener('keydown', e => { if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) askCode('輸入要加入的 4 碼配對碼（和另一台展示端相同，就會一起被遙控）'); });
+  }
   const netGo = i => { if (!timer0) timer0 = performance.now(); netNav = true; try { go(i); } finally { netNav = false; } };
   useMqtt((sub, d) => {
     if ((sub === 'nav' || sub === 'state') && okIdx(d) && newer(d)) { ver = d.v; if (d.i !== si || d.r) netGo(d.i); }
