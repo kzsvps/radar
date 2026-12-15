@@ -542,8 +542,9 @@ S.forEach((sc, k) => { const p = PTS[NAMES[k]]; if (!p) return; const h = sc.htm
   const row = `<div class="pts">${p.slice(1).map((x, j) => `<span data-t="${p[0] + j * 1.6}">${x}</span>`).join('')}</div>`;
   sc.html = () => h().replace('</h1>', '</h1>' + row); });
 const REMOTE = /remote/.test(location.hash) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 700);
-let room = null;
-function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') mqPub('state', { i: si }, true); }
+let room = null, netNav = false, lastLocal = 0;
+const MYID = Math.random().toString(36).slice(2, 10), fresh = d => !!(d && d.t && d.id);   // 舊版留在轉發服務上的場次紀錄沒有這兩欄，一律忽略
+function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') { if (!netNav) lastLocal = Date.now(); mqPub('state', { i: si, id: MYID, t: Date.now() }); } }
 function useRoom(fn) { if (window.claude && typeof window.claude.use === 'function') window.claude.use('room').then(r => { if (r) { room = r; fn(r); } }).catch(() => { }); }
 const okIdx = d => d && Number.isInteger(d.i) && d.i >= 0 && d.i < S.length;
 const LOCAL = location.protocol === 'http:';
@@ -584,7 +585,12 @@ if (REMOTE) {
     r.on('state', m => { if (okIdx(m.data) && m.data.i !== ri && Date.now() - lastTap > 1500) { ri = m.data.i; render(); } });
     r.onConnection(c => { $('#rm-conn').textContent = c ? '已連線' : '連線中…'; $('#rm-conn').className = c ? 'ok' : ''; });
   });
-  useMqtt((sub, d) => { if (sub === 'state' && okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }, setConn);
+  useMqtt((sub, d) => {
+    if (sub === 'state' && okIdx(d) && fresh(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; if (!t0) t0 = Date.now(); render(); }
+    if (sub === 'hello' && t0) mqPub('nav', { i: ri, r: 0, h: 1 });   // 新開的展示端：告訴它現在第幾場
+  }, c => { setConn(c); if (c) mqPub('hello', { id: MYID }); });
+  // 每 3 秒重送一次目前場次：任何漏接或剛連上的展示端都會被拉回同一場
+  setInterval(() => { if (t0 && Date.now() - lastTap > 1500) mqPub('nav', { i: ri, r: 0, h: 1 }); }, 3000);
   if (HOSTED) $('#rm-conn').textContent = '連線中…';
   else if (LOCAL && !(window.claude && window.claude.use)) setInterval(() => api('state').then(d => { setConn(true); if (okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }).catch(() => setConn(false)), 1000);
   else if (!(window.claude && window.claude.use)) $('#rm-conn').textContent = '離線（無法遙控）';
@@ -600,7 +606,14 @@ if (REMOTE) {
     r.onPeers(ch => { if (ch.joined && ch.joined.length) emitState(); });
     setInterval(emitState, 4000); emitState();
   });
-  useMqtt((sub, d) => { if (sub === 'nav' && okIdx(d) && (d.i !== si || d.r)) { if (!timer0) timer0 = performance.now(); go(d.i); } }, c => { if (c) emitState(); });
+  const netGo = i => { if (!timer0) timer0 = performance.now(); netNav = true; try { go(i); } finally { netNav = false; } };
+  let mqUp = 0;
+  useMqtt((sub, d) => {
+    if (sub === 'nav' && okIdx(d) && (d.i !== si || d.r) && !(d.h && Date.now() - lastLocal < 2500)) netGo(d.i);
+    // 另一台展示端換場（鍵盤操作或剛回報場次）：這台也跟上
+    if (sub === 'state' && okIdx(d) && d.id !== MYID && fresh(d) && d.i !== si && Date.now() - lastLocal > 2500) netGo(d.i);
+    if (sub === 'hello' && d && d.id !== MYID && mqUp && Date.now() - mqUp > 2000) mqPub('state', { i: si, id: MYID, t: Date.now() });
+  }, c => { if (c) { mqUp = Date.now(); mqPub('hello', { id: MYID }); setTimeout(() => mqPub('state', { i: si, id: MYID, t: Date.now() }), 1800); } else mqUp = 0; });
   if (LOCAL && !HOSTED && !(window.claude && window.claude.use)) {
     let seq = -1;
     setInterval(() => api('cmd').then(d => { if (seq < 0) { seq = d.n; return; } if (d.n !== seq) { seq = d.n; if (okIdx(d) && (d.i !== si || d.r)) { if (!timer0) timer0 = performance.now(); go(d.i); } } }).catch(() => { }), 250);
