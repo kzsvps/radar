@@ -598,7 +598,7 @@ if (REMOTE) {
 } else {
   // 網址 #場次 可直接跳到指定場；?ff=秒 供測試快轉（逐格模擬到指定秒數）
   const hm = location.hash.match(/^#(\d+)/), fm = location.search.match(/ff=([\d.]+)/);
-  now = performance.now() / 1000; go(hm ? +hm[1] - 1 : 0);
+  now = performance.now() / 1000; go(hm ? +hm[1] - 1 : 0); lastLocal = 0;   // 開場那一次不算手動換場，才會跟上別台
   if (fm) { const T = +fm[1], base = now; for (let x = 0; x < T; x += 1 / 30) { now = base + x; tick(1 / 30); } ff = T; sT0 = base; }
   requestAnimationFrame(frame);
   useRoom(r => {
