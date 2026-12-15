@@ -542,9 +542,9 @@ S.forEach((sc, k) => { const p = PTS[NAMES[k]]; if (!p) return; const h = sc.htm
   const row = `<div class="pts">${p.slice(1).map((x, j) => `<span data-t="${p[0] + j * 1.6}">${x}</span>`).join('')}</div>`;
   sc.html = () => h().replace('</h1>', '</h1>' + row); });
 const REMOTE = /remote/.test(location.hash) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) < 700);
-let room = null, netNav = false, lastLocal = 0;
-const MYID = Math.random().toString(36).slice(2, 10), fresh = d => !!(d && d.t && d.id);   // 舊版留在轉發服務上的場次紀錄沒有這兩欄，一律忽略
-function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') { if (!netNav) lastLocal = Date.now(); mqPub('state', { i: si, id: MYID, t: Date.now() }); } }
+let room = null, netNav = false, ver = 0;   // ver：場次的版本號，誰的比較新就聽誰的，避免多台裝置互相拉扯
+const MYID = Math.random().toString(36).slice(2, 10), newer = d => d && d.v > ver && d.id !== MYID;
+function emitState() { if (REMOTE) return; if (room) room.emit('state', { i: si }).catch(() => { }); if (typeof LOCAL !== 'undefined' && LOCAL) api('state', { i: si }).catch(() => { }); if (typeof mqPub === 'function') { if (!netNav) ver = Math.max(Date.now(), ver + 1); mqPub('state', { i: si, v: ver, id: MYID }); } }
 function useRoom(fn) { if (window.claude && typeof window.claude.use === 'function') window.claude.use('room').then(r => { if (r) { room = r; fn(r); } }).catch(() => { }); }
 const okIdx = d => d && Number.isInteger(d.i) && d.i >= 0 && d.i < S.length;
 const LOCAL = location.protocol === 'http:';
@@ -575,7 +575,7 @@ if (REMOTE) {
   let ri = 0, lastTap = 0, t0 = null;
   const setConn = c => { $('#rm-conn').textContent = c ? '已連線' : '連線中斷'; $('#rm-conn').className = c ? 'ok' : ''; };
   const render = () => { $('#rm-pg').textContent = (ri + 1) + ' / ' + S.length; $('#rm-name').textContent = NAMES[ri] || ''; $('#rm-say').textContent = S[ri].say || ''; $('#rm-say').scrollTop = 0; $('#rm-nextname').textContent = ri < S.length - 1 ? '下一場：' + NAMES[ri + 1] : '最後一場'; $('#rm-next').disabled = ri >= S.length - 1; };
-  const send = replay => { lastTap = Date.now(); if (!t0) t0 = Date.now(); render(); if (room) room.emit('nav', { i: ri, r: replay ? Date.now() : 0 }).catch(() => { }); if (LOCAL) api('nav', { i: ri, r: replay ? 1 : 0 }).then(() => setConn(true)).catch(() => setConn(false)); mqPub('nav', { i: ri, r: replay ? Date.now() : 0 }); if (navigator.vibrate) navigator.vibrate(15); };
+  const send = replay => { lastTap = Date.now(); if (!t0) t0 = Date.now(); render(); if (room) room.emit('nav', { i: ri, r: replay ? Date.now() : 0 }).catch(() => { }); if (LOCAL) api('nav', { i: ri, r: replay ? 1 : 0 }).then(() => setConn(true)).catch(() => setConn(false)); ver = Math.max(Date.now(), ver + 1); mqPub('nav', { i: ri, v: ver, id: MYID, r: replay ? 1 : 0 }); if (navigator.vibrate) navigator.vibrate(15); };
   $('#rm-next').addEventListener('click', () => { if (ri < S.length - 1) { ri++; send(); } });
   $('#rm-prev').addEventListener('click', () => { if (ri > 0) { ri--; send(); } });
   $('#rm-re').addEventListener('click', () => send(true));
@@ -585,12 +585,12 @@ if (REMOTE) {
     r.on('state', m => { if (okIdx(m.data) && m.data.i !== ri && Date.now() - lastTap > 1500) { ri = m.data.i; render(); } });
     r.onConnection(c => { $('#rm-conn').textContent = c ? '已連線' : '連線中…'; $('#rm-conn').className = c ? 'ok' : ''; });
   });
+  const beat = () => { if (ver) mqPub('nav', { i: ri, v: ver, id: MYID, r: 0 }); };
   useMqtt((sub, d) => {
-    if (sub === 'state' && okIdx(d) && fresh(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; if (!t0) t0 = Date.now(); render(); }
-    if (sub === 'hello' && t0) mqPub('nav', { i: ri, r: 0, h: 1 });   // 新開的展示端：告訴它現在第幾場
+    if ((sub === 'state' || sub === 'nav') && okIdx(d) && newer(d)) { ver = d.v; ri = d.i; if (!t0) t0 = Date.now(); render(); }
+    if (sub === 'hello') beat();   // 新開的裝置：告訴它現在第幾場
   }, c => { setConn(c); if (c) mqPub('hello', { id: MYID }); });
-  // 每 3 秒重送一次目前場次：任何漏接或剛連上的展示端都會被拉回同一場
-  setInterval(() => { if (t0 && Date.now() - lastTap > 1500) mqPub('nav', { i: ri, r: 0, h: 1 }); }, 3000);
+  setInterval(beat, 3000);   // 每 3 秒重送目前場次（版本號不變，已同步的裝置不會有反應）
   if (HOSTED) $('#rm-conn').textContent = '連線中…';
   else if (LOCAL && !(window.claude && window.claude.use)) setInterval(() => api('state').then(d => { setConn(true); if (okIdx(d) && d.i !== ri && Date.now() - lastTap > 1500) { ri = d.i; render(); } }).catch(() => setConn(false)), 1000);
   else if (!(window.claude && window.claude.use)) $('#rm-conn').textContent = '離線（無法遙控）';
@@ -598,7 +598,7 @@ if (REMOTE) {
 } else {
   // 網址 #場次 可直接跳到指定場；?ff=秒 供測試快轉（逐格模擬到指定秒數）
   const hm = location.hash.match(/^#(\d+)/), fm = location.search.match(/ff=([\d.]+)/);
-  now = performance.now() / 1000; go(hm ? +hm[1] - 1 : 0); lastLocal = 0;   // 開場那一次不算手動換場，才會跟上別台
+  now = performance.now() / 1000; go(hm ? +hm[1] - 1 : 0); ver = 0;   // 開場那一次不算換場，才會跟上別台
   if (fm) { const T = +fm[1], base = now; for (let x = 0; x < T; x += 1 / 30) { now = base + x; tick(1 / 30); } ff = T; sT0 = base; }
   requestAnimationFrame(frame);
   useRoom(r => {
@@ -607,13 +607,10 @@ if (REMOTE) {
     setInterval(emitState, 4000); emitState();
   });
   const netGo = i => { if (!timer0) timer0 = performance.now(); netNav = true; try { go(i); } finally { netNav = false; } };
-  let mqUp = 0;
   useMqtt((sub, d) => {
-    if (sub === 'nav' && okIdx(d) && (d.i !== si || d.r) && !(d.h && Date.now() - lastLocal < 2500)) netGo(d.i);
-    // 另一台展示端換場（鍵盤操作或剛回報場次）：這台也跟上
-    if (sub === 'state' && okIdx(d) && d.id !== MYID && fresh(d) && d.i !== si && Date.now() - lastLocal > 2500) netGo(d.i);
-    if (sub === 'hello' && d && d.id !== MYID && mqUp && Date.now() - mqUp > 2000) mqPub('state', { i: si, id: MYID, t: Date.now() });
-  }, c => { if (c) { mqUp = Date.now(); mqPub('hello', { id: MYID }); setTimeout(() => mqPub('state', { i: si, id: MYID, t: Date.now() }), 1800); } else mqUp = 0; });
+    if ((sub === 'nav' || sub === 'state') && okIdx(d) && newer(d)) { ver = d.v; if (d.i !== si || d.r) netGo(d.i); }
+    if (sub === 'hello' && d && d.id !== MYID && ver) mqPub('state', { i: si, v: ver, id: MYID });
+  }, c => { if (c) mqPub('hello', { id: MYID }); });
   if (LOCAL && !HOSTED && !(window.claude && window.claude.use)) {
     let seq = -1;
     setInterval(() => api('cmd').then(d => { if (seq < 0) { seq = d.n; return; } if (d.n !== seq) { seq = d.n; if (okIdx(d) && (d.i !== si || d.r)) { if (!timer0) timer0 = performance.now(); go(d.i); } } }).catch(() => { }), 250);
